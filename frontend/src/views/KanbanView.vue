@@ -1,0 +1,366 @@
+<template>
+  <div class="app-layout">
+    <!-- 左侧栏 -->
+    <Sidebar
+      :projects="projects"
+      :currentProjectId="currentProjectId"
+      @select="selectProject"
+      @new="openProjectModal(null)"
+      @edit="openProjectModal"
+      @delete="confirmDeleteProject"
+      @export="handleExport"
+      @reorder="handleProjectReorder"
+    />
+
+    <!-- 右侧内容区 -->
+    <div class="main-area">
+      <!-- 无项目时的空状态 -->
+      <div v-if="!currentProject" class="empty-state">
+        <div class="empty-state-inner">
+          <img src="/kanlite-logo.png" alt="KanLite" class="empty-logo">
+          <h2>欢迎使用 KanLite</h2>
+          <p>选择左侧项目，或创建一个新项目开始</p>
+          <button class="btn-create-first" @click="openProjectModal(null)">
+            <i class="bi bi-plus-circle"></i>
+            创建第一个项目
+          </button>
+        </div>
+      </div>
+
+      <!-- 看板主区域 -->
+      <KanbanBoard
+        v-else
+        :project="currentProject"
+        :tasks="tasks"
+        @add-task="openTaskModal(null, $event)"
+        @edit-task="openTaskModal"
+        @delete-task="confirmDeleteTask"
+        @reorder="handleReorder"
+      />
+    </div>
+
+    <!-- 弹窗们 -->
+    <TaskModal
+      :visible="taskModal.visible"
+      :task="taskModal.task"
+      :defaultStatus="taskModal.defaultStatus"
+      :projectId="currentProjectId"
+      :columns="currentColumns"
+      @close="taskModal.visible = false"
+      @submit="handleTaskSubmit"
+    />
+
+    <ProjectModal
+      :visible="projectModal.visible"
+      :project="projectModal.project"
+      @close="projectModal.visible = false"
+      @submit="handleProjectSubmit"
+    />
+
+    <ConfirmModal
+      :visible="confirmModal.visible"
+      :title="confirmModal.title"
+      :message="confirmModal.message"
+      :confirmText="confirmModal.confirmText"
+      @confirm="confirmModal.onConfirm && confirmModal.onConfirm()"
+      @cancel="confirmModal.visible = false"
+    />
+
+    <Toast ref="toast" />
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted } from 'vue'
+import Sidebar from '../components/Sidebar.vue'
+import KanbanBoard from '../components/KanbanBoard.vue'
+import TaskModal from '../components/TaskModal.vue'
+import ProjectModal from '../components/ProjectModal.vue'
+import ConfirmModal from '../components/ConfirmModal.vue'
+import Toast from '../components/Toast.vue'
+import { projectApi, taskApi, columnApi, exportData } from '../api'
+
+// ==================== 状态 ====================
+const projects = ref([])
+const tasks = ref([])
+const currentProjectId = ref(null)
+const toast = ref(null)
+
+const currentProject = computed(() =>
+  projects.value.find(p => p.id === currentProjectId.value) || null
+)
+
+// 弹窗状态
+const taskModal = reactive({ visible: false, task: null, defaultStatus: 'todo' })
+const projectModal = reactive({ visible: false, project: null })
+const confirmModal = reactive({
+  visible: false,
+  title: '',
+  message: '',
+  confirmText: '确定',
+  onConfirm: null
+})
+
+// 列数据
+const columns = ref([])
+const loadColumns = async () => {
+  try {
+    const { data } = await columnApi.getAll()
+    columns.value = data.data
+  } catch {
+    columns.value = []
+  }
+}
+const currentColumns = computed(() => columns.value)
+
+// ==================== 初始化 ====================
+onMounted(async () => {
+  await loadProjects()
+  await loadColumns()
+})
+
+// ==================== 项目操作 ====================
+const loadProjects = async () => {
+  try {
+    const { data } = await projectApi.getAll()
+    projects.value = data.data
+    if (data.data.length > 0 && !currentProjectId.value) {
+      await selectProject(data.data[0].id)
+    }
+  } catch (e) {
+    toast.value?.show('加载项目失败，请确认后端服务已启动', 'error')
+  }
+}
+
+const selectProject = async (id) => {
+  currentProjectId.value = id
+  await loadTasks(id)
+}
+
+const openProjectModal = (proj) => {
+  projectModal.project = proj
+  projectModal.visible = true
+}
+
+const handleProjectSubmit = async (name) => {
+  try {
+    if (projectModal.project) {
+      const { data } = await projectApi.update(projectModal.project.id, name)
+      const idx = projects.value.findIndex(p => p.id === projectModal.project.id)
+      if (idx !== -1) projects.value[idx] = data.data
+      toast.value?.show('项目已重命名', 'success')
+    } else {
+      const { data } = await projectApi.create(name)
+      projects.value.push(data.data)
+      await selectProject(data.data.id)
+      toast.value?.show('项目创建成功 🎉', 'success')
+    }
+    projectModal.visible = false
+  } catch {
+    toast.value?.show('操作失败', 'error')
+  }
+}
+
+const confirmDeleteProject = (proj) => {
+  confirmModal.title = '删除项目'
+  confirmModal.message = `确定删除「${proj.name}」？该项目下所有任务也将一并删除，操作不可撤销。`
+  confirmModal.confirmText = '删除'
+  confirmModal.onConfirm = () => deleteProject(proj)
+  confirmModal.visible = true
+}
+
+// 项目拖拽排序
+const handleProjectReorder = async (orders) => {
+  // 乐观更新本地顺序
+  const newList = [...projects.value]
+  newList.sort((a, b) => {
+    const oa = orders.find(o => o.id === a.id)?.sort_order ?? 0
+    const ob = orders.find(o => o.id === b.id)?.sort_order ?? 0
+    return oa - ob
+  })
+  projects.value = newList
+  try {
+    await projectApi.reorder(orders)
+  } catch {
+    await loadProjects() // 失败时回滚
+  }
+}
+
+const deleteProject = async (proj) => {
+  try {
+    await projectApi.delete(proj.id)
+    projects.value = projects.value.filter(p => p.id !== proj.id)
+    if (currentProjectId.value === proj.id) {
+      currentProjectId.value = null
+      tasks.value = []
+      if (projects.value.length > 0) {
+        await selectProject(projects.value[0].id)
+      }
+    }
+    confirmModal.visible = false
+    toast.value?.show('项目已删除', 'info')
+  } catch {
+    toast.value?.show('删除失败', 'error')
+  }
+}
+
+// ==================== 任务操作 ====================
+const loadTasks = async (projectId) => {
+  try {
+    const { data } = await taskApi.getByProject(projectId)
+    tasks.value = data.data
+  } catch {
+    tasks.value = []
+  }
+}
+
+const openTaskModal = (task, defaultStatus) => {
+  taskModal.task = task || null
+  taskModal.defaultStatus = defaultStatus || 'todo'
+  taskModal.visible = true
+}
+
+const handleTaskSubmit = async (payload) => {
+  try {
+    if (payload.id) {
+      const { data } = await taskApi.update(payload.id, payload)
+      const idx = tasks.value.findIndex(t => t.id === payload.id)
+      if (idx !== -1) tasks.value[idx] = data.data
+      toast.value?.show('任务已更新', 'success')
+    } else {
+      const { data } = await taskApi.create(payload)
+      tasks.value.push(data.data)
+      toast.value?.show('任务创建成功', 'success')
+    }
+    taskModal.visible = false
+  } catch {
+    toast.value?.show('操作失败', 'error')
+  }
+}
+
+const confirmDeleteTask = (task) => {
+  confirmModal.title = '删除任务'
+  confirmModal.message = `确定删除「${task.title}」？`
+  confirmModal.confirmText = '删除'
+  confirmModal.onConfirm = () => deleteTask(task)
+  confirmModal.visible = true
+}
+
+const deleteTask = async (task) => {
+  try {
+    await taskApi.delete(task.id)
+    tasks.value = tasks.value.filter(t => t.id !== task.id)
+    confirmModal.visible = false
+    toast.value?.show('任务已删除', 'info')
+  } catch {
+    toast.value?.show('删除失败', 'error')
+  }
+}
+
+const handleReorder = async (orders) => {
+  orders.forEach(({ id, status, sort_order }) => {
+    const task = tasks.value.find(t => t.id === id)
+    if (task) {
+      task.status = status
+      task.sort_order = sort_order
+    }
+  })
+  try {
+    await taskApi.reorder(orders)
+  } catch {
+    await loadTasks(currentProjectId.value)
+  }
+}
+
+// ==================== 导出备份 ====================
+const handleExport = async () => {
+  try {
+    const { data } = await exportData()
+    const blob = new Blob([JSON.stringify(data.data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `axin-kanban-backup-${new Date().toISOString().slice(0,10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.value?.show('数据备份已导出', 'success')
+  } catch {
+    toast.value?.show('导出失败', 'error')
+  }
+}
+</script>
+
+<style scoped>
+.app-layout {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.main-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-main);
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-state-inner {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.empty-logo {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  margin-bottom: 4px;
+  opacity: 0.6;
+}
+
+.empty-state-inner h2 {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.empty-state-inner p {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.btn-create-first {
+  margin-top: 10px;
+  background: var(--accent-gradient);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 11px 24px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: var(--transition);
+  box-shadow: var(--shadow-accent);
+}
+
+.btn-create-first:hover {
+  background: var(--accent-gradient-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(98, 57, 246, 0.35);
+}
+</style>

@@ -1,0 +1,183 @@
+/* ==================== KanLite · 科技紫蓝风 (PartnerShare 风格) ==================== */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --sidebar-width: 248px;
+  --header-height: 56px;
+
+  /* 底色 — 科技冷白 */
+  --bg-main: #F5F7FD;
+  --bg-sidebar: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-column: #F0F2FA;
+  --bg-hover: #EEF0FA;
+  --bg-input: #F5F7FD;
+
+  /* 文字 */
+  --text-primary: #1B1B1B;
+  --text-secondary: #515252;
+  --text-muted: #9D9EA9;
+  --text-sidebar: #8D99A4;
+  --text-sidebar-active: #1B1B1B;
+
+  /* 边框 */
+  --border-color: #EEF0FA;
+  --border-subtle: #F0F2FA;
+
+  /* 主色 — 紫蓝渐变 */
+  --accent: #6239F6;
+  --accent-end: #297AF2;
+  --accent-hover: #5530D8;
+  --accent-soft: rgba(98, 57, 246, 0.08);
+  --accent-softer: rgba(98, 57, 246, 0.04);
+  --accent-gradient: linear-gradient(135deg, #6239F6, #297AF2);
+  --accent-gradient-hover: linear-gradient(135deg, #5530D8, #2268E0);
+
+  /* 看板列色 */
+  --col-todo: #6239F6;
+  --col-doing: #297AF2;
+  --col-review: #8B5CF6;
+  --col-done: #10B981;
+
+  /* 优先级 */
+  --priority-high: #EF4444;
+  --priority-medium: #F59E0B;
+  --priority-low: #9D9EA9;
+
+  /* 阴影 — 冷色调 */
+  --shadow-xs: 0 1px 2px rgba(30, 30, 80, 0.04);
+  --shadow-sm: 0 1px 4px rgba(30, 30, 80, 0.06), 0 1px 2px rgba(30, 30, 80, 0.03);
+  --shadow-md: 0 4px 12px rgba(30, 30, 80, 0.08);
+  --shadow-lg: 0 12px 32px rgba(30, 30, 80, 0.12), 0 2px 6px rgba(30, 30, 80, 0.04);
+  --shadow-accent: 0 4px 16px rgba(98, 57, 246, 0.3);
+
+  /* 圆角 */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 9999px;
+
+  --transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ==================== 滚动条 ==================== */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(30, 30, 80, 0.1);
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(30, 30, 80, 0.2);
+}
+
+/* ==================== 工具类 ==================== */
+.text-truncate-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ==================== 过渡动画 ==================== */
+.fade-enter-active, .fade-leave-active {
+  transition: opacity 0.22s ease;
+}
+.fade-enter-from, .fade-leave-to {
+  opacity: 0;
+}
+
+.slide-up-enter-active {
+  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.slide-up-leave-active {
+  transition: all 0.18s ease;
+}
+.slide-up-enter-from {
+  opacity: 0;
+  transform: translateY(24px) scale(0.96);
+}
+.slide-up-leave-to {
+  opacity: 0;
+  transform: translateY(-12px) scale(0.97);
+}
+
+/* ==================== 拖拽样式 ==================== */
+.sortable-ghost {
+  opacity: 0.35 !important;
+  background: var(--accent-softer) !important;
+  border: 2px dashed var(--accent) !important;
+  box-shadow: none !important;
+  border-radius: var(--radius-md) !important;
+  transition: none !important;
+  transform: none !important;
+}
+
+.sortable-drag {
+  opacity: 1 !important;
+  box-shadow: 0 16px 40px rgba(30, 30, 80, 0.18) !important;
+  cursor: grabbing !important;
+  border-radius: var(--radius-md) !important;
+  z-index: 9999 !important;
+  transition: none !important;
+  transform: none !important;
+}
+
+.sortable-chosen {
+  cursor: grabbing;
+}
+
+/* 拖拽时列高亮 */
+.kanban-column.drag-over {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-md) !important;
+  background: rgba(98, 57, 246, 0.03) !important;
+}
+
+/* fallback 拖拽占位提示 */
+.sortable-fallback {
+  box-shadow: 0 16px 40px rgba(30, 30, 80, 0.18) !important;
+  border-radius: var(--radius-md) !important;
+  opacity: 1 !important;
+  z-index: 99999 !important;
+  transition: none !important;
+  transform: none !important;
+}
+
+/* ==================== 模态框 backdrop ==================== */
+.modal-backdrop-custom {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 13, 40, 0.25);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 1040;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==================== 全局选区 ==================== */
+::selection {
+  background: rgba(98, 57, 246, 0.15);
+  color: var(--text-primary);
+}
