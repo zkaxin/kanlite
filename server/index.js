@@ -27,7 +27,8 @@ const defaultData = {
     { id: 'done',   label: '已完成', color: '#10B981', sort_order: 3 }
   ],
   tasks: [],
-  _meta: { next_project_id: 2, next_task_id: 1, next_column_num: 5 }
+  comments: [],
+  _meta: { next_project_id: 2, next_task_id: 1, next_column_num: 5, next_comment_id: 1 }
 }
 
 const adapter = new JSONFile(DB_PATH)
@@ -39,6 +40,13 @@ if (!db.data.projects) db.data = defaultData
 // 确保列数据存在（兼容旧数据库）
 if (!db.data.columns) {
   db.data.columns = defaultData.columns
+}
+// 确保评论数据存在
+if (!db.data.comments) {
+  db.data.comments = []
+}
+if (!db.data._meta.next_comment_id) {
+  db.data._meta.next_comment_id = 1
 }
 await db.write()
 
@@ -137,7 +145,7 @@ app.get('/api/projects/:id/tasks', async (req, res) => {
 
 // POST /api/tasks - 新建任务
 app.post('/api/tasks', async (req, res) => {
-  const { project_id, title, desc, status, priority } = req.body
+  const { project_id, title, desc, status, priority, progress } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
   }
@@ -148,6 +156,8 @@ app.post('/api/tasks', async (req, res) => {
   )
   const maxOrder = sameCol.reduce((m, t) => Math.max(m, t.sort_order ?? 0), 0)
 
+  const taskProgress = Math.max(0, Math.min(100, parseInt(progress) || 0))
+
   const task = {
     id,
     project_id,
@@ -155,6 +165,8 @@ app.post('/api/tasks', async (req, res) => {
     desc: desc || '',
     status: status || 'todo',
     priority: priority || 'medium',
+    progress: taskProgress,
+    completed_at: taskProgress >= 100 ? new Date().toISOString() : null,
     sort_order: maxOrder + 1,
     created_at: new Date().toISOString()
   }
@@ -166,7 +178,7 @@ app.post('/api/tasks', async (req, res) => {
 // PUT /api/tasks/:id - 编辑任务
 app.put('/api/tasks/:id', async (req, res) => {
   const id = parseInt(req.params.id)
-  const { title, desc, status, priority } = req.body
+  const { title, desc, status, priority, progress } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
   }
@@ -177,6 +189,16 @@ app.put('/api/tasks/:id', async (req, res) => {
   task.desc = desc || ''
   task.status = status
   task.priority = priority
+  // 处理进度
+  if (progress !== undefined) {
+    const newProgress = Math.max(0, Math.min(100, parseInt(progress) || 0))
+    task.progress = newProgress
+    if (newProgress >= 100 && !task.completed_at) {
+      task.completed_at = new Date().toISOString()
+    } else if (newProgress < 100) {
+      task.completed_at = null
+    }
+  }
   await db.write()
   res.json({ success: true, data: task })
 })
@@ -190,6 +212,27 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
   if (!task) return res.status(404).json({ success: false, message: '任务不存在' })
   task.status = status
   task.sort_order = sort_order ?? 0
+  await db.write()
+  res.json({ success: true, data: task })
+})
+
+// PATCH /api/tasks/:id/progress - 更新任务进度
+app.patch('/api/tasks/:id/progress', async (req, res) => {
+  const id = parseInt(req.params.id)
+  const { progress } = req.body
+  if (progress === undefined) {
+    return res.status(400).json({ success: false, message: '缺少 progress 参数' })
+  }
+  await db.read()
+  const task = db.data.tasks.find(t => t.id === id)
+  if (!task) return res.status(404).json({ success: false, message: '任务不存在' })
+  const newProgress = Math.max(0, Math.min(100, parseInt(progress) || 0))
+  task.progress = newProgress
+  if (newProgress >= 100 && !task.completed_at) {
+    task.completed_at = new Date().toISOString()
+  } else if (newProgress < 100) {
+    task.completed_at = null
+  }
   await db.write()
   res.json({ success: true, data: task })
 })
@@ -214,6 +257,66 @@ app.delete('/api/tasks/:id', async (req, res) => {
   const id = parseInt(req.params.id)
   await db.read()
   db.data.tasks = db.data.tasks.filter(t => t.id !== id)
+  db.data.comments = db.data.comments.filter(c => c.task_id !== id)
+  await db.write()
+  res.json({ success: true })
+})
+
+// ==================== 评论接口 ====================
+
+// GET /api/tasks/:id/comments - 获取任务评论
+app.get('/api/tasks/:id/comments', async (req, res) => {
+  const taskId = parseInt(req.params.id)
+  await db.read()
+  const comments = db.data.comments
+    .filter(c => c.task_id === taskId)
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+  res.json({ success: true, data: comments })
+})
+
+// POST /api/tasks/:id/comments - 添加评论
+app.post('/api/tasks/:id/comments', async (req, res) => {
+  const taskId = parseInt(req.params.id)
+  const { content } = req.body
+  if (!content?.trim()) {
+    return res.status(400).json({ success: false, message: '评论内容不能为空' })
+  }
+  await db.read()
+  const task = db.data.tasks.find(t => t.id === taskId)
+  if (!task) return res.status(404).json({ success: false, message: '任务不存在' })
+  const id = db.data._meta.next_comment_id++
+  const comment = {
+    id,
+    task_id: taskId,
+    content: content.trim(),
+    created_at: new Date().toISOString()
+  }
+  db.data.comments.push(comment)
+  await db.write()
+  res.json({ success: true, data: comment })
+})
+
+// PUT /api/comments/:id - 编辑评论
+app.put('/api/comments/:id', async (req, res) => {
+  const id = parseInt(req.params.id)
+  const { content } = req.body
+  if (!content?.trim()) {
+    return res.status(400).json({ success: false, message: '评论内容不能为空' })
+  }
+  await db.read()
+  const comment = db.data.comments.find(c => c.id === id)
+  if (!comment) return res.status(404).json({ success: false, message: '评论不存在' })
+  comment.content = content.trim()
+  comment.updated_at = new Date().toISOString()
+  await db.write()
+  res.json({ success: true, data: comment })
+})
+
+// DELETE /api/comments/:id - 删除评论
+app.delete('/api/comments/:id', async (req, res) => {
+  const id = parseInt(req.params.id)
+  await db.read()
+  db.data.comments = db.data.comments.filter(c => c.id !== id)
   await db.write()
   res.json({ success: true })
 })

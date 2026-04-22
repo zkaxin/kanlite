@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .kanban-column {
   flex: 1;
-  min-width: 240px;
+  min-width: 260px;
   max-width: 340px;
   display: flex;
   flex-direction: column;

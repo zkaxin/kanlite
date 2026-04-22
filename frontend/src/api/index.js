@@ -29,11 +29,20 @@ export const taskApi = {
   create: (data) => http.post('/tasks', data),
   update: (id, data) => http.put(`/tasks/${id}`, data),
   updateStatus: (id, status, sort_order) => http.patch(`/tasks/${id}/status`, { status, sort_order }),
+  updateProgress: (id, progress) => http.patch(`/tasks/${id}/progress`, { progress }),
   reorder: (orders) => http.patch('/tasks/reorder', { orders }),
   delete: (id) => http.delete(`/tasks/${id}`)
 }
 
 // 导出备份
 export const exportData = () => http.get('/export')
+
+// 评论接口
+export const commentApi = {
+  getByTask: (taskId) => http.get(`/tasks/${taskId}/comments`),
+  create: (taskId, content) => http.post(`/tasks/${taskId}/comments`, { content }),
+  update: (id, content) => http.put(`/comments/${id}`, { content }),
+  delete: (id) => http.delete(`/comments/${id}`)
+}
 
 export default http

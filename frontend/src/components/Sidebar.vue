@@ -1,9 +1,9 @@
 <template>
-  <div class="sidebar">
+  <div class="sidebar" :class="{ collapsed }">
     <!-- Logo 区域 -->
     <div class="sidebar-logo" @click="router.push('/')">
-      <img src="/kanlite-logo.png" alt="KanLite" class="logo-img">
-      <span class="logo-text">轻看板</span>
+      <img :src="collapsed ? '/kanlite-fa.png' : '/kanlite-logo.png'" alt="KanLite" class="logo-img">
+      <span v-if="!collapsed" class="logo-text">轻看板</span>
     </div>
 
     <!-- 分割线 -->
@@ -13,7 +13,7 @@
     <div class="sidebar-section">
       <div class="sidebar-section-label">
         <i class="bi bi-folder2"></i>
-        我的项目
+        <span v-if="!collapsed">我的项目</span>
       </div>
       <div ref="projectListRef" class="project-list">
         <div
@@ -22,14 +22,12 @@
           class="project-item"
           :class="{ active: currentProjectId === proj.id }"
           :data-id="proj.id"
+          :title="collapsed ? proj.name : ''"
           @click="$emit('select', proj.id)"
         >
-          <div class="drag-handle" title="拖拽排序">
-            <i class="bi bi-grip-vertical"></i>
-          </div>
           <div class="project-dot" :style="{ background: getProjectColor(proj.id) }"></div>
-          <span class="project-name">{{ proj.name }}</span>
-          <div class="project-actions" @click.stop>
+          <span v-if="!collapsed" class="project-name">{{ proj.name }}</span>
+          <div v-if="!collapsed" class="project-actions" @click.stop>
             <button class="proj-btn" @click="$emit('edit', proj)" title="重命名">
               <i class="bi bi-pencil"></i>
             </button>
@@ -43,15 +41,15 @@
 
     <!-- 新建项目按钮 -->
     <div class="sidebar-footer">
-      <button class="btn-new-project" @click="$emit('new')">
+      <button class="btn-new-project" :title="collapsed ? '新建项目' : ''" @click="$emit('new')">
         <i class="bi bi-plus-circle"></i>
-        新建项目
+        <span v-if="!collapsed">新建项目</span>
       </button>
 
       <!-- 导出备份 -->
-      <button class="btn-export" @click="$emit('export')" title="导出数据备份">
+      <button class="btn-export" :title="collapsed ? '导出备份' : ''" @click="$emit('export')">
         <i class="bi bi-download"></i>
-        导出备份
+        <span v-if="!collapsed">导出备份</span>
       </button>
     </div>
   </div>
@@ -64,7 +62,8 @@ import { useRouter } from 'vue-router'
 
 const props = defineProps({
   projects: { type: Array, default: () => [] },
-  currentProjectId: { type: Number, default: null }
+  currentProjectId: { type: Number, default: null },
+  collapsed: { type: Boolean, default: false }
 })
 
 const router = useRouter()
@@ -126,6 +125,12 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--border-color);
+  transition: width 0.25s ease, min-width 0.25s ease;
+}
+
+.sidebar.collapsed {
+  width: 56px;
+  min-width: 56px;
 }
 
 .sidebar-logo {
@@ -135,6 +140,15 @@ onBeforeUnmount(() => {
   padding: 22px 20px 18px;
   flex-shrink: 0;
   cursor: pointer;
+  justify-content: center;
+}
+
+.sidebar.collapsed .sidebar-logo {
+  padding: 22px 10px 18px;
+}
+
+.sidebar.collapsed .logo-img {
+  height: 32px;
 }
 
 .logo-img {
@@ -142,6 +156,7 @@ onBeforeUnmount(() => {
   width: auto;
   object-fit: contain;
   border-radius: 6px;
+  flex-shrink: 0;
 }
 
 .logo-text {
@@ -149,6 +164,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.2px;
+  white-space: nowrap;
 }
 
 .sidebar-divider {
@@ -156,6 +172,11 @@ onBeforeUnmount(() => {
   background: var(--border-color);
   margin: 0 16px 14px;
   flex-shrink: 0;
+  transition: margin 0.25s ease;
+}
+
+.sidebar.collapsed .sidebar-divider {
+  margin: 0 10px 14px;
 }
 
 .sidebar-section {
@@ -175,6 +196,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+.sidebar.collapsed .sidebar-section-label {
+  justify-content: center;
+  padding: 0 4px 10px;
 }
 
 .project-list {
@@ -192,6 +219,16 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: var(--transition);
   position: relative;
+}
+
+.sidebar.collapsed .project-item {
+  justify-content: center;
+  padding: 10px 6px;
+}
+
+.sidebar.collapsed .project-dot {
+  width: 10px;
+  height: 10px;
 }
 
 .project-item:hover {
@@ -219,26 +256,6 @@ onBeforeUnmount(() => {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-
-/* 拖拽手柄 */
-.drag-handle {
-  display: none;
-  align-items: center;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: grab;
-  padding: 0 1px;
-  flex-shrink: 0;
-  opacity: 0.5;
-}
-
-.project-item:hover .drag-handle {
-  display: flex;
-}
-
-.drag-handle:active {
-  cursor: grabbing;
 }
 
 /* 拖拽 ghost / drag 样式 */
@@ -311,6 +328,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   flex-shrink: 0;
   border-top: 1px solid var(--border-color);
+  transition: padding 0.25s ease;
+}
+
+.sidebar.collapsed .sidebar-footer {
+  padding: 14px 8px 18px;
+  gap: 8px;
 }
 
 .btn-new-project {
@@ -329,12 +352,18 @@ onBeforeUnmount(() => {
   gap: 7px;
   transition: var(--transition);
   box-shadow: var(--shadow-accent);
+  white-space: nowrap;
 }
 
 .btn-new-project:hover {
   background: var(--accent-gradient-hover);
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(98, 57, 246, 0.35);
+}
+
+.sidebar.collapsed .btn-new-project {
+  padding: 10px;
+  border-radius: 12px;
 }
 
 .btn-export {
@@ -351,12 +380,19 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 7px;
   transition: var(--transition);
+  white-space: nowrap;
 }
 
 .btn-export:hover {
   background: var(--bg-hover);
   color: var(--text-secondary);
   border-color: rgba(98, 57, 246, 0.2);
+}
+
+.sidebar.collapsed .btn-export {
+  padding: 8px;
+  border-radius: 10px;
+  border-color: var(--border-color);
 }
 
 .project-item-enter-active,

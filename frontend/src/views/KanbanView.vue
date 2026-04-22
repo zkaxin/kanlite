@@ -4,6 +4,7 @@
     <Sidebar
       :projects="projects"
       :currentProjectId="currentProjectId"
+      :collapsed="sidebarCollapsed"
       @select="selectProject"
       @new="openProjectModal(null)"
       @edit="openProjectModal"
@@ -14,6 +15,11 @@
 
     <!-- 右侧内容区 -->
     <div class="main-area">
+      <!-- 侧边栏切换按钮 -->
+      <button class="sidebar-toggle" :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="sidebarCollapsed = !sidebarCollapsed">
+        <i :class="sidebarCollapsed ? 'bi bi-chevron-right' : 'bi bi-chevron-left'"></i>
+      </button>
+
       <!-- 无项目时的空状态 -->
       <div v-if="!currentProject" class="empty-state">
         <div class="empty-state-inner">
@@ -47,7 +53,8 @@
       :projectId="currentProjectId"
       :columns="currentColumns"
       @close="taskModal.visible = false"
-      @submit="handleTaskSubmit"
+      @task-created="handleTaskCreated"
+      @task-updated="handleTaskUpdated"
     />
 
     <ProjectModal
@@ -85,6 +92,7 @@ const projects = ref([])
 const tasks = ref([])
 const currentProjectId = ref(null)
 const toast = ref(null)
+const sidebarCollapsed = ref(false)
 
 const currentProject = computed(() =>
   projects.value.find(p => p.id === currentProjectId.value) || null
@@ -220,22 +228,15 @@ const openTaskModal = (task, defaultStatus) => {
   taskModal.visible = true
 }
 
-const handleTaskSubmit = async (payload) => {
-  try {
-    if (payload.id) {
-      const { data } = await taskApi.update(payload.id, payload)
-      const idx = tasks.value.findIndex(t => t.id === payload.id)
-      if (idx !== -1) tasks.value[idx] = data.data
-      toast.value?.show('任务已更新', 'success')
-    } else {
-      const { data } = await taskApi.create(payload)
-      tasks.value.push(data.data)
-      toast.value?.show('任务创建成功', 'success')
-    }
-    taskModal.visible = false
-  } catch {
-    toast.value?.show('操作失败', 'error')
-  }
+const handleTaskCreated = async (task) => {
+  tasks.value.push(task)
+  taskModal.visible = false
+  toast.value?.show('任务创建成功', 'success')
+}
+
+const handleTaskUpdated = async (task) => {
+  const idx = tasks.value.findIndex(t => t.id === task.id)
+  if (idx !== -1) tasks.value[idx] = task
 }
 
 const confirmDeleteTask = (task) => {
@@ -303,6 +304,33 @@ const handleExport = async () => {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-main);
+  position: relative;
+}
+
+.sidebar-toggle {
+  position: absolute;
+  top: 16px;
+  left: 12px;
+  z-index: 20;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: var(--transition);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.sidebar-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: rgba(98, 57, 246, 0.25);
 }
 
 .empty-state {
