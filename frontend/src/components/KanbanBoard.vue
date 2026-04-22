@@ -2,16 +2,28 @@
   <div class="kanban-board">
     <!-- 顶部标题栏 -->
     <div class="board-header">
-      <div class="board-title">
-        <h1>{{ project?.name || '请选择项目' }}</h1>
-        <span class="task-count">{{ tasks.length }} 个任务</span>
+      <div class="board-left">
+        <div class="board-title">
+          <h1>{{ project?.name || '请选择项目' }}</h1>
+          <span class="task-count">{{ tasks.length }} 个任务</span>
+        </div>
+        <div class="board-filters">
+          <!-- 年份选择 -->
+          <select class="filter-select" :value="selectedYear" @change="$emit('change-year', Number($event.target.value))">
+            <option v-for="y in availableYears" :key="y" :value="y">{{ y }}</option>
+          </select>
+          <!-- Sprint 选择 -->
+          <select class="filter-select" :value="selectedSprintId" @change="$emit('change-sprint', $event.target.value)">
+            <option v-for="s in yearSprints" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select>
+          <!-- Sprint 目标 -->
+          <span v-if="currentSprintGoal" class="sprint-goal">{{ currentSprintGoal }}</span>
+        </div>
       </div>
-      <div class="board-actions">
-        <button class="btn-add-task" @click="$emit('add-task')">
-          <i class="bi bi-plus-lg"></i>
-          新建任务
-        </button>
-      </div>
+      <button class="btn-add-sprint" @click="showSprintModal = true">
+        <i class="bi bi-plus-lg"></i>
+        新建Sprint
+      </button>
     </div>
 
     <!-- 看板列区域 -->
@@ -22,6 +34,7 @@
         :column="col"
         :tasks="getTasksByStatus(col.status)"
         :projectId="project?.id"
+        :sprintId="selectedSprintId"
         @edit="$emit('edit-task', $event)"
         @delete="$emit('delete-task', $event)"
         @add="(status) => $emit('add-task', status)"
@@ -37,6 +50,76 @@
         <span>添加列</span>
       </div>
     </div>
+
+    <!-- 新建 Sprint 弹窗 -->
+    <Teleport to="body">
+      <Transition name="fade">
+        <div v-if="showSprintModal" class="modal-backdrop-custom" @click.self="showSprintModal = false">
+          <Transition name="slide-up">
+            <div v-if="showSprintModal" class="add-sprint-modal">
+              <div class="modal-head">
+                <h3>新建 Sprint</h3>
+                <button class="modal-close" @click="showSprintModal = false">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </div>
+              <div class="modal-body">
+                <div class="form-group">
+                  <label>结束日期 <span class="required">*</span></label>
+                  <div class="date-input-wrapper">
+                    <input
+                      ref="sprintDateInput"
+                      :value="sprintForm.end_date"
+                      type="text"
+                      class="form-ctrl"
+                      readonly
+                      placeholder="请选择日期"
+                      @click="toggleDatePicker"
+                    />
+                    <i class="bi bi-calendar3 date-icon" @click="toggleDatePicker"></i>
+                    <div v-if="datePickerVisible" class="calendar-dropdown">
+                      <div ref="calendarEl" class="vcal-container"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Sprint 名称</label>
+                  <input
+                    v-model="sprintForm.name"
+                    class="form-ctrl"
+                    placeholder="留空自动生成"
+                  />
+                </div>
+                <div class="form-group">
+                  <label>Sprint 目标</label>
+                  <textarea
+                    v-model="sprintForm.goal"
+                    class="form-ctrl"
+                    placeholder="描述本次 Sprint 的目标..."
+                    rows="2"
+                  ></textarea>
+                </div>
+                <div class="form-group">
+                  <label class="toggle-label">
+                    <span>复制未完成卡片</span>
+                    <div class="toggle-switch" :class="{ active: sprintForm.copy_incomplete }" @click="sprintForm.copy_incomplete = !sprintForm.copy_incomplete">
+                      <div class="toggle-thumb"></div>
+                    </div>
+                  </label>
+                  <span class="toggle-hint">从上一个 Sprint 复制所有未完成的任务</span>
+                </div>
+              </div>
+              <div class="modal-footer">
+                <button class="btn-cancel" @click="showSprintModal = false">取消</button>
+                <button class="btn-submit" :disabled="!sprintForm.end_date" @click="createSprint">
+                  创建
+                </button>
+              </div>
+            </div>
+          </Transition>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- 添加列弹窗 -->
     <Teleport to="body">
@@ -91,17 +174,38 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import Sortable from 'sortablejs'
 import KanbanColumn from './KanbanColumn.vue'
 import { columnApi } from '../api'
+import { Calendar } from 'vanilla-calendar-pro'
+import 'vanilla-calendar-pro/styles/index.css'
+import 'vanilla-calendar-pro/styles/layout.css'
 
 const props = defineProps({
   project: { type: Object, default: null },
-  tasks: { type: Array, default: () => [] }
+  tasks: { type: Array, default: () => [] },
+  sprints: { type: Array, default: () => [] },
+  selectedSprintId: { type: String, default: null },
+  selectedYear: { type: Number, default: new Date().getFullYear() },
+  availableYears: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['add-task', 'edit-task', 'delete-task', 'reorder', 'task-created'])
+const emit = defineEmits([
+  'add-task', 'edit-task', 'delete-task', 'reorder', 'task-created',
+  'change-year', 'change-sprint', 'create-sprint'
+])
+
+// 当前年份的 Sprint 列表
+const yearSprints = computed(() =>
+  props.sprints.filter(s => new Date(s.end_date).getFullYear() === props.selectedYear)
+)
+
+// 当前选中 Sprint 的目标
+const currentSprintGoal = computed(() => {
+  const s = props.sprints.find(sp => sp.id === props.selectedSprintId)
+  return s?.goal?.trim() || ''
+})
 
 // 列数据（从后端获取）
 const columns = ref([])
@@ -128,7 +232,10 @@ const loadColumns = async () => {
 const columnsWrapper = ref(null)
 let columnSortable = null
 
-onMounted(loadColumns)
+onMounted(() => {
+  loadColumns()
+  document.addEventListener('click', closeDatePicker)
+})
 
 // 列级拖拽排序
 watch(columns, async (val) => {
@@ -170,9 +277,111 @@ const initColumnSortable = () => {
 
 onBeforeUnmount(() => {
   columnSortable?.destroy()
+  document.removeEventListener('click', closeDatePicker)
+  destroyCalendar()
 })
 
-// 添加列
+// ==================== 新建 Sprint 弹窗 ====================
+const showSprintModal = ref(false)
+const sprintDateInput = ref(null)
+const calendarEl = ref(null)
+const datePickerVisible = ref(false)
+let calendarInstance = null
+
+const sprintForm = ref({
+  end_date: '',
+  name: '',
+  goal: '',
+  copy_incomplete: false
+})
+
+// 根据 end_date 自动生成名称
+const generateSprintName = (dateStr) => {
+  if (!dateStr) return
+  const d = new Date(dateStr)
+  const yy = String(d.getFullYear()).slice(2)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  sprintForm.value.name = `Sprint-${yy}${mm}${dd}`
+}
+
+const formatDate = (d) => {
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const toggleDatePicker = async () => {
+  datePickerVisible.value = !datePickerVisible.value
+  if (datePickerVisible.value) {
+    await nextTick()
+    initCalendar()
+  } else {
+    destroyCalendar()
+  }
+}
+
+const initCalendar = () => {
+  destroyCalendar()
+  if (!calendarEl.value) return
+
+  const initialDate = sprintForm.value.end_date
+
+  calendarInstance = new Calendar(calendarEl.value, {
+    locale: 'zh',
+    type: 'default',
+    disableDatesPast: true,
+    selectedTheme: 'light',
+    selectedDates: initialDate ? [initialDate] : [],
+    onClickDate(self, e) {
+      const date = self.context.selectedDates[0]
+      if (!date) return
+      const formatted = formatDate(new Date(date))
+      sprintForm.value.end_date = formatted
+      generateSprintName(formatted)
+      datePickerVisible.value = false
+      destroyCalendar()
+    }
+  })
+  calendarInstance.init()
+}
+
+const destroyCalendar = () => {
+  if (calendarInstance) {
+    calendarInstance.destroy()
+    calendarInstance = null
+  }
+}
+
+const closeDatePicker = (e) => {
+  const wrapper = e.target.closest('.date-input-wrapper')
+  if (!wrapper) {
+    datePickerVisible.value = false
+    destroyCalendar()
+  }
+}
+
+watch(showSprintModal, async (val) => {
+  if (val) {
+    sprintForm.value = { end_date: '', name: '', goal: '', copy_incomplete: false }
+    datePickerVisible.value = false
+    destroyCalendar()
+    await nextTick()
+    sprintDateInput.value?.focus()
+  } else {
+    datePickerVisible.value = false
+    destroyCalendar()
+  }
+})
+
+const createSprint = () => {
+  if (!sprintForm.value.end_date) return
+  emit('create-sprint', { ...sprintForm.value })
+  showSprintModal.value = false
+}
+
+// ==================== 添加列 ====================
 const showAddColumn = ref(false)
 const newColumnName = ref('')
 const newColumnColor = ref('#8b8b8b')
@@ -254,10 +463,19 @@ const handleReorder = (orders) => emit('reorder', orders)
   flex-shrink: 0;
 }
 
+.board-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+}
+
 .board-title {
   display: flex;
   align-items: baseline;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .board-title h1 {
@@ -277,13 +495,43 @@ const handleReorder = (orders) => emit('reorder', orders)
   font-weight: 500;
 }
 
-.board-actions {
+/* 筛选栏 */
+.board-filters {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
 }
 
-.btn-add-task {
+.filter-select {
+  padding: 6px 28px 6px 10px;
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  outline: none;
+  cursor: pointer;
+  font-family: inherit;
+  appearance: auto;
+  transition: border-color 0.2s;
+}
+
+.filter-select:focus {
+  border-color: var(--accent);
+}
+
+.sprint-goal {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 4px;
+  border-left: 2px solid var(--border-color);
+}
+
+.btn-add-sprint {
   background: var(--accent-gradient);
   color: #fff;
   border: none;
@@ -297,9 +545,10 @@ const handleReorder = (orders) => emit('reorder', orders)
   gap: 6px;
   transition: var(--transition);
   box-shadow: var(--shadow-accent);
+  flex-shrink: 0;
 }
 
-.btn-add-task:hover {
+.btn-add-sprint:hover {
   background: var(--accent-gradient-hover);
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(98, 57, 246, 0.35);
@@ -365,11 +614,23 @@ const handleReorder = (orders) => emit('reorder', orders)
   font-size: 18px;
 }
 
-/* 添加列弹窗 */
+/* 弹窗通用 */
+.modal-backdrop-custom {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+}
+
+.add-sprint-modal,
 .add-column-modal {
   background: var(--bg-card);
   border-radius: var(--radius-xl);
-  width: 400px;
+  width: 420px;
   max-width: 95vw;
   box-shadow: var(--shadow-lg);
   overflow: hidden;
@@ -448,6 +709,82 @@ const handleReorder = (orders) => emit('reorder', orders)
   background: #fff;
 }
 
+.date-input-wrapper {
+  position: relative;
+}
+
+.date-input-wrapper .form-ctrl {
+  width: 100%;
+  padding-right: 36px;
+  cursor: pointer;
+  background: var(--bg-input);
+}
+
+.date-icon {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  font-size: 16px;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.calendar-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 100;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+  padding: 8px;
+  animation: calendarFadeIn 0.2s ease;
+}
+
+@keyframes calendarFadeIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Vanilla Calendar 样式定制 */
+.vcal-container :deep(.vc) {
+  --vc-font-family: inherit;
+  width: 290px;
+}
+
+.vcal-container :deep(.vc-header) {
+  padding: 4px 2px 8px;
+}
+
+.vcal-container :deep(.vc-header__content) {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.vcal-container :deep(.vc-day) {
+  border-radius: 8px;
+  font-size: 13px;
+  transition: all 0.15s;
+}
+
+.vcal-container :deep(.vc-day:hover) {
+  background: var(--accent-soft, #f0edff);
+}
+
+.vcal-container :deep(.vc-day--selected) {
+  background: var(--accent-gradient, linear-gradient(135deg, #6239F6, #297AF2));
+  color: #fff;
+  font-weight: 600;
+}
+
+.vcal-container :deep(.vc-day--disabled) {
+  opacity: 0.35;
+}
+
 .color-picker {
   display: flex;
   gap: 8px;
@@ -519,5 +856,49 @@ const handleReorder = (orders) => emit('reorder', orders)
 .btn-submit:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* Toggle 开关 */
+.toggle-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toggle-switch {
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--border-color);
+  cursor: pointer;
+  position: relative;
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+
+.toggle-switch.active {
+  background: var(--accent);
+}
+
+.toggle-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: transform 0.2s;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.toggle-switch.active .toggle-thumb {
+  transform: translateX(18px);
+}
+
+.toggle-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: -2px;
 }
 </style>

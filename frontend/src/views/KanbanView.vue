@@ -40,11 +40,18 @@
         v-else
         :project="currentProject"
         :tasks="tasks"
+        :sprints="currentProjectSprints"
+        :selectedSprintId="selectedSprintId"
+        :selectedYear="selectedYear"
+        :availableYears="availableYears"
         @add-task="openTaskModal(null, $event)"
         @edit-task="openTaskModal"
         @delete-task="confirmDeleteTask"
         @reorder="handleReorder"
         @task-created="handleInlineTaskCreated"
+        @change-year="handleYearChange"
+        @change-sprint="handleSprintChange"
+        @create-sprint="handleCreateSprint"
       />
     </div>
 
@@ -54,6 +61,7 @@
       :task="taskModal.task"
       :defaultStatus="taskModal.defaultStatus"
       :projectId="currentProjectId"
+      :sprintId="selectedSprintId"
       :columns="currentColumns"
       @close="taskModal.visible = false"
       @task-created="handleTaskCreated"
@@ -90,7 +98,7 @@ import TaskModal from '../components/TaskModal.vue'
 import ProjectModal from '../components/ProjectModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
-import { projectApi, taskApi, columnApi, exportData } from '../api'
+import { projectApi, taskApi, columnApi, exportData, sprintApi, commentApi } from '../api'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,6 +112,22 @@ const sidebarCollapsed = ref(false)
 let sidebarHoverTimer = null
 let justCollapsed = false
 let manualExpanded = false // 手动点击展开的标志
+
+// Sprint 状态
+const allSprints = ref([]) // 当前项目的所有 Sprint
+const selectedSprintId = ref(null)
+const selectedYear = ref(new Date().getFullYear())
+
+// 当前项目的 Sprint 列表（已过滤并排序）
+const currentProjectSprints = computed(() => allSprints.value)
+
+// 可用年份列表（从 Sprint 的 end_date 提取）
+const availableYears = computed(() => {
+  const years = new Set(allSprints.value.map(s => new Date(s.end_date).getFullYear()))
+  // 确保当前年份也在其中
+  years.add(new Date().getFullYear())
+  return [...years].sort((a, b) => b - a)
+})
 
 const onSidebarHover = (entering) => {
   clearTimeout(sidebarHoverTimer)
@@ -168,10 +192,8 @@ const currentColumns = computed(() => columns.value)
 // 监听路由参数变化（浏览器前进/后退）
 watch(() => route.params.projectId, async (newId) => {
   if (!newId || !projects.value.length) return
-  const id = Number(newId)
-  if (id && id !== currentProjectId.value && projects.value.find(p => p.id === id)) {
-    currentProjectId.value = id
-    await loadTasks(id)
+  if (newId !== currentProjectId.value && projects.value.find(p => p.id === newId)) {
+    await selectProject(newId)
   }
 })
 
@@ -188,7 +210,7 @@ const loadProjects = async () => {
     projects.value = data.data
     if (data.data.length > 0 && !currentProjectId.value) {
       // 优先从路由参数恢复项目
-      const routeId = route.params.projectId ? Number(route.params.projectId) : null
+      const routeId = route.params.projectId || null
       const targetId = routeId && data.data.find(p => p.id === routeId)
         ? routeId
         : data.data[0].id
@@ -200,11 +222,18 @@ const loadProjects = async () => {
 }
 
 const selectProject = async (id, isInit = false) => {
+  // 切换项目时重置 Sprint 状态，让 loadSprints 自动选最新
+  selectedSprintId.value = null
   currentProjectId.value = id
   if (!isInit) {
     router.replace({ name: 'Kanban', params: { projectId: id } })
   }
-  await loadTasks(id)
+  // 加载该项目 Sprint（内部会自动选中最新）
+  await loadSprints(id)
+  // 加载当前 Sprint 的任务
+  if (selectedSprintId.value) {
+    await loadTasksBySprint(selectedSprintId.value)
+  }
 }
 
 const openProjectModal = (proj) => {
@@ -263,6 +292,8 @@ const deleteProject = async (proj) => {
     if (currentProjectId.value === proj.id) {
       currentProjectId.value = null
       tasks.value = []
+      allSprints.value = []
+      selectedSprintId.value = null
       if (projects.value.length > 0) {
         await selectProject(projects.value[0].id)
       } else {
@@ -276,13 +307,77 @@ const deleteProject = async (proj) => {
   }
 }
 
-// ==================== 任务操作 ====================
-const loadTasks = async (projectId) => {
+// ==================== Sprint 操作 ====================
+const loadSprints = async (projectId) => {
   try {
-    const { data } = await taskApi.getByProject(projectId)
+    const { data } = await sprintApi.getByProject(projectId)
+    allSprints.value = data.data
+    // 如果有 Sprint 且没有选中，自动选中最新一个
+    if (allSprints.value.length > 0 && !selectedSprintId.value) {
+      // 找到最新年份的最新 Sprint
+      const latestSprint = allSprints.value[0] // 已按 end_date 降序
+      selectedSprintId.value = latestSprint.id
+      selectedYear.value = new Date(latestSprint.end_date).getFullYear()
+    } else if (allSprints.value.length === 0) {
+      selectedSprintId.value = null
+      tasks.value = []
+    }
+  } catch {
+    allSprints.value = []
+  }
+}
+
+const loadTasksBySprint = async (sprintId) => {
+  try {
+    const { data } = await taskApi.getBySprint(sprintId)
     tasks.value = data.data
   } catch {
     tasks.value = []
+  }
+}
+
+const handleYearChange = async (year) => {
+  selectedYear.value = year
+  // 从该年份的 Sprint 中选最新的一个
+  const yearSprints = allSprints.value.filter(s => new Date(s.end_date).getFullYear() === year)
+  if (yearSprints.length > 0) {
+    selectedSprintId.value = yearSprints[0].id // 已按 end_date 降序
+    await loadTasksBySprint(selectedSprintId.value)
+  } else {
+    selectedSprintId.value = null
+    tasks.value = []
+  }
+}
+
+const handleSprintChange = async (sprintId) => {
+  selectedSprintId.value = sprintId
+  if (sprintId) {
+    const sprint = allSprints.value.find(s => s.id === sprintId)
+    if (sprint) {
+      selectedYear.value = new Date(sprint.end_date).getFullYear()
+    }
+    await loadTasksBySprint(sprintId)
+  } else {
+    tasks.value = []
+  }
+}
+
+const handleCreateSprint = async (sprintData) => {
+  try {
+    const { data } = await sprintApi.create({
+      project_id: currentProjectId.value,
+      end_date: sprintData.end_date,
+      goal: sprintData.goal || '',
+      name: sprintData.name || '',
+      copy_incomplete: sprintData.copy_incomplete || false
+    })
+    // 重新加载 Sprint 列表
+    await loadSprints(currentProjectId.value)
+    // 选中新创建的 Sprint
+    await handleSprintChange(data.data.id)
+    toast.value?.show('Sprint 创建成功', 'success')
+  } catch {
+    toast.value?.show('Sprint 创建失败', 'error')
   }
 }
 
@@ -315,9 +410,8 @@ const handleCommentChanged = async (taskId) => {
   const idx = tasks.value.findIndex(t => t.id === taskId)
   if (idx !== -1) {
     try {
-      const { data } = await taskApi.getByProject(currentProjectId.value)
-      const updated = data.data.find(t => t.id === taskId)
-      if (updated) tasks.value[idx] = updated
+      const { data } = await commentApi.getByTask(taskId)
+      tasks.value[idx] = { ...tasks.value[idx], comment_count: data.data.length }
     } catch { /* 静默 */ }
   }
 }
@@ -352,7 +446,9 @@ const handleReorder = async (orders) => {
   try {
     await taskApi.reorder(orders)
   } catch {
-    await loadTasks(currentProjectId.value)
+    if (selectedSprintId.value) {
+      await loadTasksBySprint(selectedSprintId.value)
+    }
   }
 }
 

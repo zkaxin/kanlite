@@ -10,6 +10,14 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = 3001
 
+// ==================== ID 生成工具 ====================
+const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const genId = (len = 6) => {
+  let id = ''
+  for (let i = 0; i < len; i++) id += CHARS[Math.floor(Math.random() * CHARS.length)]
+  return id
+}
+
 // ==================== 数据库初始化 ====================
 const DATA_DIR = join(__dirname, 'data')
 const DB_PATH = join(DATA_DIR, 'kanban.json')
@@ -18,7 +26,7 @@ if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
 
 const defaultData = {
   projects: [
-    { id: 1, name: '我的第一个项目', created_at: new Date().toISOString() }
+    { id: genId(), name: '我的第一个项目', created_at: new Date().toISOString() }
   ],
   columns: [
     { id: 'todo',   label: '待办',   color: '#6239F6', sort_order: 0 },
@@ -27,8 +35,9 @@ const defaultData = {
     { id: 'done',   label: '已完成', color: '#10B981', sort_order: 3 }
   ],
   tasks: [],
+  sprints: [],
   comments: [],
-  _meta: { next_project_id: 2, next_task_id: 1, next_column_num: 5, next_comment_id: 1 }
+  _meta: { next_column_num: 5 }
 }
 
 const adapter = new JSONFile(DB_PATH)
@@ -45,8 +54,43 @@ if (!db.data.columns) {
 if (!db.data.comments) {
   db.data.comments = []
 }
-if (!db.data._meta.next_comment_id) {
-  db.data._meta.next_comment_id = 1
+// 确保 Sprint 数据存在
+if (!db.data.sprints) {
+  db.data.sprints = []
+}
+// 确保 next_column_num 存在（兼容旧数据库）
+if (!db.data._meta.next_column_num) {
+  db.data._meta.next_column_num = 5
+}
+// 为现有任务补充 sprint_id（兼容旧数据）
+db.data.tasks.forEach(t => {
+  if (!t.sprint_id) t.sprint_id = null
+})
+// 数据迁移：为没有 Sprint 的项目创建初始 Sprint-260423，并将该项目的无归属任务归入
+if (db.data._meta._sprint_migrated !== true) {
+  const projectIds = [...new Set(db.data.projects.map(p => p.id))]
+  for (const pid of projectIds) {
+    // 检查该项目是否已有 Sprint
+    const hasSprint = db.data.sprints.some(s => s.project_id === pid)
+    if (!hasSprint) {
+      const sprintId = genUniqueId()
+      db.data.sprints.push({
+        id: sprintId,
+        project_id: pid,
+        name: 'Sprint-260423',
+        end_date: '2026-04-23',
+        goal: '',
+        created_at: new Date().toISOString()
+      })
+      // 将该项目下无 sprint_id 的任务归入此 Sprint
+      db.data.tasks.forEach(t => {
+        if (t.project_id === pid && !t.sprint_id) {
+          t.sprint_id = sprintId
+        }
+      })
+    }
+  }
+  db.data._meta._sprint_migrated = true
 }
 await db.write()
 
@@ -57,12 +101,16 @@ console.log(`📂 数据库路径: ${DB_PATH}`)
 app.use(cors())
 app.use(express.json())
 
-// 工具函数
-const nextId = async (key) => {
-  await db.read()
-  const id = db.data._meta[key]
-  db.data._meta[key]++
-  await db.write()
+// 确保 ID 唯一（防碰撞，需先 db.read()）
+const genUniqueId = () => {
+  const allIds = new Set([
+    ...db.data.projects.map(p => String(p.id)),
+    ...db.data.tasks.map(t => String(t.id)),
+    ...db.data.sprints.map(s => String(s.id)),
+    ...db.data.comments.map(c => String(c.id))
+  ])
+  let id
+  do { id = genId() } while (allIds.has(id))
   return id
 }
 
@@ -72,7 +120,7 @@ const nextId = async (key) => {
 app.get('/api/projects', async (req, res) => {
   await db.read()
   const projects = [...db.data.projects].sort(
-    (a, b) => (a.sort_order ?? a.id) - (b.sort_order ?? b.id)
+    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
   )
   res.json({ success: true, data: projects })
 })
@@ -99,7 +147,7 @@ app.post('/api/projects', async (req, res) => {
     return res.status(400).json({ success: false, message: '项目名称不能为空' })
   }
   await db.read()
-  const id = db.data._meta.next_project_id++
+  const id = genUniqueId()
   const project = { id, name: name.trim(), created_at: new Date().toISOString() }
   db.data.projects.push(project)
   await db.write()
@@ -108,7 +156,7 @@ app.post('/api/projects', async (req, res) => {
 
 // PUT /api/projects/:id - 更新项目名
 app.put('/api/projects/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   const { name } = req.body
   if (!name?.trim()) {
     return res.status(400).json({ success: false, message: '项目名称不能为空' })
@@ -123,24 +171,27 @@ app.put('/api/projects/:id', async (req, res) => {
 
 // DELETE /api/projects/:id - 删除项目
 app.delete('/api/projects/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   await db.read()
   db.data.projects = db.data.projects.filter(p => p.id !== id)
+  // 级联删除该项目的任务、Sprint、评论
+  const taskIds = db.data.tasks.filter(t => t.project_id === id).map(t => t.id)
   db.data.tasks = db.data.tasks.filter(t => t.project_id !== id)
+  db.data.sprints = db.data.sprints.filter(s => s.project_id !== id)
+  db.data.comments = db.data.comments.filter(c => !taskIds.includes(c.task_id))
   await db.write()
   res.json({ success: true })
 })
 
 // ==================== 任务接口 ====================
 
-// GET /api/projects/:id/tasks - 获取项目任务
+// GET /api/projects/:id/tasks - 获取项目任务（已废弃，保留兼容）
 app.get('/api/projects/:id/tasks', async (req, res) => {
-  const projectId = parseInt(req.params.id)
+  const projectId = req.params.id
   await db.read()
   const tasks = db.data.tasks
     .filter(t => t.project_id === projectId)
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || new Date(a.created_at) - new Date(b.created_at))
-  // 为每个任务附加评论数量
   const tasksWithCount = tasks.map(t => ({
     ...t,
     comment_count: db.data.comments.filter(c => c.task_id === t.id).length
@@ -150,14 +201,14 @@ app.get('/api/projects/:id/tasks', async (req, res) => {
 
 // POST /api/tasks - 新建任务
 app.post('/api/tasks', async (req, res) => {
-  const { project_id, title, desc, status, priority, progress } = req.body
+  const { project_id, title, desc, status, priority, progress, sprint_id } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
   }
   await db.read()
-  const id = db.data._meta.next_task_id++
+  const id = genUniqueId()
   const sameCol = db.data.tasks.filter(
-    t => t.project_id === project_id && t.status === (status || 'todo')
+    t => t.project_id === project_id && t.sprint_id === sprint_id && t.status === (status || 'todo')
   )
   const maxOrder = sameCol.reduce((m, t) => Math.max(m, t.sort_order ?? 0), 0)
 
@@ -166,6 +217,7 @@ app.post('/api/tasks', async (req, res) => {
   const task = {
     id,
     project_id,
+    sprint_id: sprint_id || null,
     title: title.trim(),
     desc: desc || '',
     status: status || 'todo',
@@ -182,7 +234,7 @@ app.post('/api/tasks', async (req, res) => {
 
 // PUT /api/tasks/:id - 编辑任务
 app.put('/api/tasks/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   const { title, desc, status, priority, progress } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
@@ -210,7 +262,7 @@ app.put('/api/tasks/:id', async (req, res) => {
 
 // PATCH /api/tasks/:id/status - 更新状态（拖拽）
 app.patch('/api/tasks/:id/status', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   const { status, sort_order } = req.body
   await db.read()
   const task = db.data.tasks.find(t => t.id === id)
@@ -223,7 +275,7 @@ app.patch('/api/tasks/:id/status', async (req, res) => {
 
 // PATCH /api/tasks/:id/progress - 更新任务进度
 app.patch('/api/tasks/:id/progress', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   const { progress } = req.body
   if (progress === undefined) {
     return res.status(400).json({ success: false, message: '缺少 progress 参数' })
@@ -259,7 +311,7 @@ app.patch('/api/tasks/reorder', async (req, res) => {
 
 // DELETE /api/tasks/:id - 删除任务
 app.delete('/api/tasks/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   await db.read()
   db.data.tasks = db.data.tasks.filter(t => t.id !== id)
   db.data.comments = db.data.comments.filter(c => c.task_id !== id)
@@ -267,11 +319,134 @@ app.delete('/api/tasks/:id', async (req, res) => {
   res.json({ success: true })
 })
 
+// ==================== Sprint 接口 ====================
+
+// 辅助函数：根据 end_date 生成 Sprint 名称 Sprint-yymmdd
+const sprintNameFromEndDate = (endDate) => {
+  const d = new Date(endDate)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `Sprint-${String(d.getFullYear()).slice(2)}${mm}${dd}`
+}
+
+// GET /api/projects/:id/sprints - 获取项目所有 Sprint
+app.get('/api/projects/:id/sprints', async (req, res) => {
+  const projectId = req.params.id
+  await db.read()
+  const sprints = db.data.sprints
+    .filter(s => s.project_id === projectId)
+    .sort((a, b) => new Date(b.end_date) - new Date(a.end_date))
+  res.json({ success: true, data: sprints })
+})
+
+// POST /api/sprints - 新建 Sprint
+app.post('/api/sprints', async (req, res) => {
+  const { project_id, end_date, goal, name, copy_incomplete } = req.body
+  if (!project_id || !end_date) {
+    return res.status(400).json({ success: false, message: '项目ID和终止日期为必填' })
+  }
+  await db.read()
+
+  const id = genUniqueId()
+  const sprintName = name?.trim() || sprintNameFromEndDate(end_date)
+
+  const sprint = {
+    id,
+    project_id,
+    name: sprintName,
+    end_date: end_date,
+    goal: goal || '',
+    created_at: new Date().toISOString()
+  }
+  db.data.sprints.push(sprint)
+
+  // 如果需要复制未完成卡片
+  if (copy_incomplete) {
+    // 找到该项目最新的 Sprint（按 end_date 降序，排除刚创建的这个）
+    const prevSprints = db.data.sprints
+      .filter(s => s.project_id === project_id && s.id !== id)
+      .sort((a, b) => new Date(b.end_date) - new Date(a.end_date))
+
+    if (prevSprints.length > 0) {
+      const prevSprintId = prevSprints[0].id
+      const incompleteTasks = db.data.tasks.filter(
+        t => t.project_id === project_id && t.sprint_id === prevSprintId && (t.progress || 0) < 100
+      )
+
+      for (const srcTask of incompleteTasks) {
+        const newTaskId = genUniqueId()
+        const sameCol = db.data.tasks.filter(
+          t => t.project_id === project_id && t.sprint_id === id && t.status === (srcTask.status || 'todo')
+        )
+        const maxOrder = sameCol.reduce((m, t) => Math.max(m, t.sort_order ?? 0), 0)
+
+        db.data.tasks.push({
+          id: newTaskId,
+          project_id: project_id,
+          sprint_id: id,
+          title: srcTask.title,
+          desc: srcTask.desc || '',
+          status: srcTask.status,
+          priority: srcTask.priority || 'medium',
+          progress: 0,
+          completed_at: null,
+          sort_order: maxOrder + 1,
+          created_at: new Date().toISOString()
+        })
+      }
+    }
+  }
+
+  await db.write()
+  res.json({ success: true, data: sprint })
+})
+
+// PUT /api/sprints/:id - 编辑 Sprint
+app.put('/api/sprints/:id', async (req, res) => {
+  const id = req.params.id
+  const { name, end_date, goal } = req.body
+  await db.read()
+  const sprint = db.data.sprints.find(s => s.id === id)
+  if (!sprint) return res.status(404).json({ success: false, message: 'Sprint不存在' })
+  if (name?.trim()) sprint.name = name.trim()
+  if (end_date) sprint.end_date = end_date
+  if (goal !== undefined) sprint.goal = goal
+  await db.write()
+  res.json({ success: true, data: sprint })
+})
+
+// DELETE /api/sprints/:id - 删除 Sprint
+app.delete('/api/sprints/:id', async (req, res) => {
+  const id = req.params.id
+  await db.read()
+  db.data.sprints = db.data.sprints.filter(s => s.id !== id)
+  // 该 Sprint 下的任务保留但清空 sprint_id（这些任务将不可见，因为必须选 Sprint）
+  db.data.tasks.forEach(t => {
+    if (t.sprint_id === id) t.sprint_id = null
+  })
+  await db.write()
+  res.json({ success: true })
+})
+
+// GET /api/sprints/:id/tasks - 获取某 Sprint 下所有任务
+app.get('/api/sprints/:id/tasks', async (req, res) => {
+  const sprintId = req.params.id
+  await db.read()
+  const tasks = db.data.tasks
+    .filter(t => t.sprint_id === sprintId)
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || new Date(a.created_at) - new Date(b.created_at))
+  const tasksWithCount = tasks.map(t => ({
+    ...t,
+    comment_count: db.data.comments.filter(c => c.task_id === t.id).length
+  }))
+  res.json({ success: true, data: tasksWithCount })
+})
+
 // ==================== 评论接口 ====================
 
 // GET /api/tasks/:id/comments - 获取任务评论
 app.get('/api/tasks/:id/comments', async (req, res) => {
-  const taskId = parseInt(req.params.id)
+  const taskId = req.params.id
   await db.read()
   const comments = db.data.comments
     .filter(c => c.task_id === taskId)
@@ -281,7 +456,7 @@ app.get('/api/tasks/:id/comments', async (req, res) => {
 
 // POST /api/tasks/:id/comments - 添加评论
 app.post('/api/tasks/:id/comments', async (req, res) => {
-  const taskId = parseInt(req.params.id)
+  const taskId = req.params.id
   const { content } = req.body
   if (!content?.trim()) {
     return res.status(400).json({ success: false, message: '评论内容不能为空' })
@@ -289,7 +464,7 @@ app.post('/api/tasks/:id/comments', async (req, res) => {
   await db.read()
   const task = db.data.tasks.find(t => t.id === taskId)
   if (!task) return res.status(404).json({ success: false, message: '任务不存在' })
-  const id = db.data._meta.next_comment_id++
+  const id = genUniqueId()
   const comment = {
     id,
     task_id: taskId,
@@ -303,7 +478,7 @@ app.post('/api/tasks/:id/comments', async (req, res) => {
 
 // PUT /api/comments/:id - 编辑评论
 app.put('/api/comments/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   const { content } = req.body
   if (!content?.trim()) {
     return res.status(400).json({ success: false, message: '评论内容不能为空' })
@@ -319,7 +494,7 @@ app.put('/api/comments/:id', async (req, res) => {
 
 // DELETE /api/comments/:id - 删除评论
 app.delete('/api/comments/:id', async (req, res) => {
-  const id = parseInt(req.params.id)
+  const id = req.params.id
   await db.read()
   db.data.comments = db.data.comments.filter(c => c.id !== id)
   await db.write()
@@ -409,6 +584,9 @@ app.get('/api/export', async (req, res) => {
     data: {
       projects: db.data.projects,
       tasks: db.data.tasks,
+      sprints: db.data.sprints,
+      comments: db.data.comments,
+      columns: db.data.columns,
       exported_at: new Date().toISOString()
     }
   })

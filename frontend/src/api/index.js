@@ -23,9 +23,19 @@ export const columnApi = {
   reorder: (orders) => http.patch('/columns/reorder', { orders })
 }
 
+// Sprint 接口
+export const sprintApi = {
+  getByProject: (projectId) => http.get(`/projects/${projectId}/sprints`),
+  create: (data) => http.post('/sprints', data),
+  update: (id, data) => http.put(`/sprints/${id}`, data),
+  delete: (id) => http.delete(`/sprints/${id}`),
+  getTasks: (sprintId) => http.get(`/sprints/${sprintId}/tasks`)
+}
+
 // 任务接口
 export const taskApi = {
   getByProject: (projectId) => http.get(`/projects/${projectId}/tasks`),
+  getBySprint: (sprintId) => http.get(`/sprints/${sprintId}/tasks`),
   create: (data) => http.post('/tasks', data),
   update: (id, data) => http.put(`/tasks/${id}`, data),
   updateStatus: (id, status, sort_order) => http.patch(`/tasks/${id}/status`, { status, sort_order }),

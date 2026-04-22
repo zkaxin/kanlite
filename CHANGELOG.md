@@ -7,6 +7,26 @@
 
 ---
 
+## [0.5.0] - 2026-04-23
+
+### 新增
+- **Sprint 迭代管理**：支持按项目创建和管理 Sprint，每个 Sprint 独立设置名称、截止日期和目标
+- **Sprint 筛选栏**：看板 header 增加年份下拉 + Sprint 下拉筛选，按 end_date 归属年份、按 end_date 降序排列
+- **Sprint 自动命名**：新建 Sprint 自动根据截止日期生成名称（如 `Sprint-260423`），支持编辑
+- **vanilla-calendar-pro v3 日期选择器**：新建 Sprint 时使用日历组件选择截止日期
+- **复制未完成任务**：新建 Sprint 支持从上一个 Sprint 复制进度 <100% 的任务，进度重置为 0
+- **任务归属 Sprint**：每条任务必须归属某个 Sprint，创建任务默认归属当前 Sprint
+- **6 位随机 ID 体系**：所有实体（project/task/sprint/comment）ID 改为 6 位字母+数字随机字符串（如 `Hvi4DD`），容量约 568 亿
+- **ID 防碰撞机制**：`genUniqueId()` 函数确保生成的 ID 唯一
+- **Sprint 专用 API**：新增 `/api/projects/:id/sprints`、`/api/sprints`、`/api/sprints/:id`、`/api/sprints/:id/tasks` 四个端点
+- **数据自动迁移**：首次启动时为无 Sprint 的项目创建默认 Sprint，将无归属任务归入，`_meta._sprint_migrated` 标志防止重复迁移
+
+### 变更
+- **项目删除级联清理**：删除项目时同步清除关联的 Sprint、任务和评论
+- **后端接口重构**：server/index.js 新增 236 行代码，新增 Sprint 路由组
+
+---
+
 ## [0.4.0] - 2026-04-23
 
 ### 新增

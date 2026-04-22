@@ -63,7 +63,7 @@ import { useRouter } from 'vue-router'
 
 const props = defineProps({
   projects: { type: Array, default: () => [] },
-  currentProjectId: { type: Number, default: null },
+  currentProjectId: { type: String, default: null },
   collapsed: { type: Boolean, default: false }
 })
 
@@ -75,7 +75,15 @@ const COLORS = [
   '#6239F6', '#297AF2', '#8B5CF6', '#10B981',
   '#EC4899', '#F59E0B', '#06B6D4', '#EF4444'
 ]
-const getProjectColor = (id) => COLORS[(id - 1) % COLORS.length]
+// 基于 ID 字符串哈希取颜色（兼容字符串 ID）
+const getProjectColor = (id) => {
+  let hash = 0
+  for (let i = 0; i < String(id).length; i++) {
+    hash = ((hash << 5) - hash) + String(id).charCodeAt(i)
+    hash |= 0
+  }
+  return COLORS[Math.abs(hash) % COLORS.length]
+}
 
 // 拖拽排序
 const projectListRef = ref(null)

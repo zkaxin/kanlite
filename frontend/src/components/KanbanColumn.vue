@@ -77,7 +77,8 @@ import { taskApi } from '../api'
 const props = defineProps({
   column: { type: Object, required: true },
   tasks: { type: Array, default: () => [] },
-  projectId: { type: Number, default: null }
+  projectId: { type: String, default: null },
+  sprintId: { type: String, default: null }
 })
 
 const emit = defineEmits(['edit', 'delete', 'add', 'reorder', 'rename-column', 'delete-column', 'task-created'])
@@ -165,6 +166,7 @@ const submitAdd = async () => {
     const sort_order = props.tasks.length
     const { data } = await taskApi.create({
       project_id: props.projectId,
+      sprint_id: props.sprintId,
       title,
       status: props.column.status,
       sort_order
@@ -215,7 +217,7 @@ onMounted(() => {
       const targetStatus = targetList.dataset.status
       const orders = []
       targetList.querySelectorAll('[data-id]').forEach((el, index) => {
-        const id = parseInt(el.dataset.id)
+        const id = el.dataset.id
         if (id) {
           orders.push({ id, status: targetStatus, sort_order: index })
         }
@@ -224,7 +226,7 @@ onMounted(() => {
         const srcList = evt.from
         const srcStatus = srcList.dataset.status
         srcList.querySelectorAll('[data-id]').forEach((el, index) => {
-          const id = parseInt(el.dataset.id)
+          const id = el.dataset.id
           if (id) {
             orders.push({ id, status: srcStatus, sort_order: index })
           }

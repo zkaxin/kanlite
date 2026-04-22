@@ -185,7 +185,8 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   task: { type: Object, default: null },
   defaultStatus: { type: String, default: 'todo' },
-  projectId: { type: Number, default: null },
+  projectId: { type: String, default: null },
+  sprintId: { type: String, default: null },
   columns: { type: Array, default: () => [] }
 })
 
@@ -271,7 +272,8 @@ const createTask = async () => {
       status: form.status,
       priority: form.priority,
       progress: 0,
-      project_id: props.projectId
+      project_id: props.projectId,
+      sprint_id: props.sprintId
     }
     const { data } = await taskApi.create(payload)
     emit('task-created', data.data)
