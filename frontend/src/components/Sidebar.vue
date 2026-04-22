@@ -25,7 +25,8 @@
           :title="collapsed ? proj.name : ''"
           @click="$emit('select', proj.id)"
         >
-          <div class="project-dot" :style="{ background: getProjectColor(proj.id) }"></div>
+          <span v-if="collapsed" class="project-initial" :style="{ background: getProjectColor(proj.id) }">{{ proj.name.charAt(0) }}</span>
+          <div v-else class="project-dot" :style="{ background: getProjectColor(proj.id) }"></div>
           <span v-if="!collapsed" class="project-name">{{ proj.name }}</span>
           <div v-if="!collapsed" class="project-actions" @click.stop>
             <button class="proj-btn" @click="$emit('edit', proj)" title="重命名">
@@ -223,12 +224,30 @@ onBeforeUnmount(() => {
 
 .sidebar.collapsed .project-item {
   justify-content: center;
-  padding: 10px 6px;
+  padding: 9px 6px;
 }
 
 .sidebar.collapsed .project-dot {
   width: 10px;
   height: 10px;
+}
+
+.project-initial {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.project-item.active .project-initial {
+  background: var(--accent) !important;
 }
 
 .project-item:hover {

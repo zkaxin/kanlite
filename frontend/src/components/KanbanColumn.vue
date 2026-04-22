@@ -44,11 +44,27 @@
       </div>
     </div>
 
-    <!-- 列底部添加卡片按钮 -->
-    <button class="add-card-btn" @click="$emit('add', column.status)">
-      <i class="bi bi-plus"></i>
-      添加卡片
-    </button>
+    <!-- 列底部添加卡片 -->
+    <div class="add-card-area">
+      <!-- 编辑态：行内输入框 -->
+      <div v-if="isAdding" class="inline-add-card">
+        <textarea
+          ref="addInput"
+          v-model="newTitle"
+          class="inline-add-input"
+          placeholder="输入任务标题，Enter 添加…"
+          rows="1"
+          @keydown="onAddKeydown"
+          @input="autoResize"
+          @focusout="onAddFocusOut"
+        />
+      </div>
+      <!-- 展开态：点击按钮 -->
+      <button v-else class="add-card-btn" @click="startAdd">
+        <i class="bi bi-plus"></i>
+        添加卡片
+      </button>
+    </div>
   </div>
 </template>
 
@@ -56,18 +72,23 @@
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import Sortable from 'sortablejs'
 import TaskCard from './TaskCard.vue'
+import { taskApi } from '../api'
 
 const props = defineProps({
   column: { type: Object, required: true },
-  tasks: { type: Array, default: () => [] }
+  tasks: { type: Array, default: () => [] },
+  projectId: { type: Number, default: null }
 })
 
-const emit = defineEmits(['edit', 'delete', 'add', 'reorder', 'rename-column', 'delete-column'])
+const emit = defineEmits(['edit', 'delete', 'add', 'reorder', 'rename-column', 'delete-column', 'task-created'])
 
 const listEl = ref(null)
 const titleInput = ref(null)
+const addInput = ref(null)
 const editingTitle = ref(false)
 const editLabel = ref('')
+const isAdding = ref(false)
+const newTitle = ref('')
 let sortable = null
 
 // 列标题编辑
@@ -92,6 +113,70 @@ const cancelEdit = () => {
   editingTitle.value = false
 }
 
+// 行内添加任务
+const startAdd = () => {
+  isAdding.value = true
+  newTitle.value = ''
+  nextTick(() => {
+    addInput.value?.focus()
+  })
+}
+
+const cancelAdd = () => {
+  isAdding.value = false
+  newTitle.value = ''
+}
+
+const autoResize = () => {
+  const el = addInput.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+}
+
+const onAddKeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    submitAdd()
+  } else if (e.key === 'Escape') {
+    e.preventDefault()
+    cancelAdd()
+  }
+}
+
+const onAddFocusOut = (e) => {
+  // 延迟检测，避免点击 textarea 内部触发 blur 后误关
+  setTimeout(() => {
+    // 如果焦点还在编辑区内则不关闭
+    if (addInput.value === document.activeElement) return
+    // 有内容则提交，否则直接取消
+    if (newTitle.value.trim()) {
+      submitAdd()
+    } else {
+      cancelAdd()
+    }
+  }, 100)
+}
+
+const submitAdd = async () => {
+  const title = newTitle.value.trim().replace(/\n/g, ' ')
+  if (!title) return
+  try {
+    const sort_order = props.tasks.length
+    const { data } = await taskApi.create({
+      project_id: props.projectId,
+      title,
+      status: props.column.status,
+      sort_order
+    })
+    emit('task-created', data.data)
+    isAdding.value = false
+    newTitle.value = ''
+  } catch {
+    // 创建失败，保留编辑态让用户重试
+  }
+}
+
 // 拖拽排序
 onMounted(() => {
   if (!listEl.value) return
@@ -104,7 +189,7 @@ onMounted(() => {
     swapThreshold: 0.15,
     invertedSwapThreshold: 0.8,
     direction: 'horizontal',
-    filter: '.task-card-actions, .add-card-btn, .col-menu-btn, .col-title-input',
+    filter: '.task-card-actions, .add-card-btn, .col-menu-btn, .col-title-input, .inline-add-card',
     preventOnFilter: true,
     delay: 0,
     delayOnTouchOnly: true,
@@ -272,12 +357,16 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.add-card-area {
+  flex-shrink: 0;
+  padding: 4px 8px 10px;
+}
+
 .add-card-btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 16px;
-  margin: 4px 8px 10px;
+  padding: 10px 12px;
   background: none;
   border: none;
   border-radius: var(--radius-sm);
@@ -287,7 +376,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: var(--transition);
   text-align: left;
-  width: calc(100% - 16px);
+  width: 100%;
 }
 
 .add-card-btn:hover {
@@ -297,5 +386,36 @@ onBeforeUnmount(() => {
 
 .add-card-btn i {
   font-size: 15px;
+}
+
+/* 行内添加编辑区 */
+.inline-add-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.inline-add-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: transparent;
+  resize: none;
+  line-height: 1.5;
+  min-height: 36px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.inline-add-input::placeholder {
+  color: var(--text-muted);
 }
 </style>

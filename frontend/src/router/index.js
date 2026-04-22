@@ -9,7 +9,7 @@ const routes = [
     component: LandingPage
   },
   {
-    path: '/kanban',
+    path: '/kanban/:projectId?',
     name: 'Kanban',
     component: KanbanView
   }

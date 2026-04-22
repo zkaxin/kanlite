@@ -189,7 +189,7 @@ const props = defineProps({
   columns: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['close', 'task-created', 'task-updated'])
+const emit = defineEmits(['close', 'task-created', 'task-updated', 'comment-changed'])
 
 const fallbackColumns = [
   { id: 'todo', label: '待办' },
@@ -284,6 +284,20 @@ const createTask = async () => {
 // ==================== 编辑模式：即时保存字段 ====================
 let saveTimer = null
 
+const saveProgress = async () => {
+  if (!props.task) return
+  savingField.value = 'progress'
+  try {
+    const { data } = await taskApi.updateProgress(props.task.id, form.progress)
+    emit('task-updated', data.data)
+  } catch (err) {
+    console.error('进度保存失败:', err)
+  } finally {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => { savingField.value = null }, 600)
+  }
+}
+
 const saveField = async (field) => {
   if (!props.task) return
   savingField.value = field
@@ -304,22 +318,37 @@ const saveField = async (field) => {
   }
 }
 
-// ==================== 进度条拖拽 ====================
+// ==================== 进度条拖拽（实时保存） ====================
 let isDraggingProgress = false
+let progressSaveTimer = null
+
+const debounceSaveProgress = () => {
+  clearTimeout(progressSaveTimer)
+  progressSaveTimer = setTimeout(() => {
+    saveProgress()
+  }, 150)
+}
 
 const startProgressDrag = (e) => {
   if (!props.task) return
   isDraggingProgress = true
   updateProgressFromEvent(e)
-  const moveHandler = (ev) => { if (isDraggingProgress) updateProgressFromEvent(ev) }
+  debounceSaveProgress() // 起始位置也立即保存
+  const moveHandler = (ev) => {
+    if (isDraggingProgress) {
+      updateProgressFromEvent(ev)
+      debounceSaveProgress() // 拖动中实时保存
+    }
+  }
   const upHandler = () => {
     isDraggingProgress = false
+    clearTimeout(progressSaveTimer)
     document.removeEventListener('mousemove', moveHandler)
     document.removeEventListener('mouseup', upHandler)
     document.removeEventListener('touchmove', moveHandler)
     document.removeEventListener('touchend', upHandler)
-    // 拖拽结束，保存进度
-    saveField('progress')
+    // 松手时确保最终值保存
+    saveProgress()
   }
   document.addEventListener('mousemove', moveHandler)
   document.addEventListener('mouseup', upHandler)
@@ -360,6 +389,7 @@ const submitComment = async () => {
     const { data } = await commentApi.create(props.task.id, text)
     comments.value.push(data.data)
     commentText.value = ''
+    emit('comment-changed', props.task.id)
   } catch { /* 静默失败 */ } finally {
     commentLoading.value = false
   }
@@ -404,6 +434,7 @@ const saveEditComment = async (commentId) => {
     if (idx !== -1) comments.value[idx] = data.data
     editingCommentId.value = null
     editingCommentText.value = ''
+    emit('comment-changed', props.task.id)
   } catch { /* 静默失败 */ } finally {
     editLoading.value = false
   }
@@ -425,6 +456,7 @@ const confirmDeleteComment = async (commentId) => {
     comments.value = comments.value.filter(c => c.id !== commentId)
   } catch { /* 静默失败 */ } finally {
     deletingCommentId.value = null
+    emit('comment-changed', props.task.id)
   }
 }
 

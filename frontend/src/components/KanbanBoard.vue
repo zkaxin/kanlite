@@ -21,9 +21,11 @@
         :key="col.status"
         :column="col"
         :tasks="getTasksByStatus(col.status)"
+        :projectId="project?.id"
         @edit="$emit('edit-task', $event)"
         @delete="$emit('delete-task', $event)"
         @add="(status) => $emit('add-task', status)"
+        @task-created="$emit('task-created', $event)"
         @reorder="handleReorder"
         @rename-column="handleRenameColumn"
         @delete-column="handleDeleteColumn"
@@ -99,7 +101,7 @@ const props = defineProps({
   tasks: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['add-task', 'edit-task', 'delete-task', 'reorder'])
+const emit = defineEmits(['add-task', 'edit-task', 'delete-task', 'reorder', 'task-created'])
 
 // 列数据（从后端获取）
 const columns = ref([])
@@ -247,7 +249,7 @@ const handleReorder = (orders) => emit('reorder', orders)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22px 30px 18px;
+  padding: 22px 30px 18px 56px;
   background: transparent;
   flex-shrink: 0;
 }

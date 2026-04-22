@@ -1,22 +1,24 @@
 <template>
   <div class="app-layout">
-    <!-- 左侧栏 -->
-    <Sidebar
-      :projects="projects"
-      :currentProjectId="currentProjectId"
-      :collapsed="sidebarCollapsed"
-      @select="selectProject"
-      @new="openProjectModal(null)"
-      @edit="openProjectModal"
-      @delete="confirmDeleteProject"
-      @export="handleExport"
-      @reorder="handleProjectReorder"
-    />
+    <!-- 左侧栏（包裹一层处理 hover） -->
+    <div class="sidebar-hover-zone" @pointerenter="onSidebarHover(true)" @pointerleave="onSidebarHover(false)">
+      <Sidebar
+        :projects="projects"
+        :currentProjectId="currentProjectId"
+        :collapsed="sidebarCollapsed"
+        @select="selectProject"
+        @new="openProjectModal(null)"
+        @edit="openProjectModal"
+        @delete="confirmDeleteProject"
+        @export="handleExport"
+        @reorder="handleProjectReorder"
+      />
+    </div>
 
     <!-- 右侧内容区 -->
     <div class="main-area">
       <!-- 侧边栏切换按钮 -->
-      <button class="sidebar-toggle" :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="sidebarCollapsed = !sidebarCollapsed">
+      <button class="sidebar-toggle" :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="toggleSidebar">
         <i :class="sidebarCollapsed ? 'bi bi-chevron-right' : 'bi bi-chevron-left'"></i>
       </button>
 
@@ -42,6 +44,7 @@
         @edit-task="openTaskModal"
         @delete-task="confirmDeleteTask"
         @reorder="handleReorder"
+        @task-created="handleInlineTaskCreated"
       />
     </div>
 
@@ -55,6 +58,7 @@
       @close="taskModal.visible = false"
       @task-created="handleTaskCreated"
       @task-updated="handleTaskUpdated"
+      @comment-changed="handleCommentChanged"
     />
 
     <ProjectModal
@@ -78,7 +82,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import Sidebar from '../components/Sidebar.vue'
 import KanbanBoard from '../components/KanbanBoard.vue'
 import TaskModal from '../components/TaskModal.vue'
@@ -87,12 +92,51 @@ import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
 import { projectApi, taskApi, columnApi, exportData } from '../api'
 
+const route = useRoute()
+const router = useRouter()
+
 // ==================== 状态 ====================
 const projects = ref([])
 const tasks = ref([])
 const currentProjectId = ref(null)
 const toast = ref(null)
 const sidebarCollapsed = ref(false)
+let sidebarHoverTimer = null
+let justCollapsed = false
+let manualExpanded = false // 手动点击展开的标志
+
+const onSidebarHover = (entering) => {
+  clearTimeout(sidebarHoverTimer)
+  if (entering) {
+    if (justCollapsed || manualExpanded) return // 刚手动收起 或 手动展开中，忽略 hover
+    sidebarCollapsed.value = false
+  } else {
+    sidebarHoverTimer = setTimeout(() => {
+      if (manualExpanded) return // 手动展开状态，不自动收回
+      sidebarCollapsed.value = true
+    }, 300)
+  }
+}
+
+const collapseSidebar = () => {
+  clearTimeout(sidebarHoverTimer)
+  sidebarCollapsed.value = true
+  manualExpanded = false
+  justCollapsed = true
+  setTimeout(() => { justCollapsed = false }, 500)
+}
+
+const toggleSidebar = () => {
+  clearTimeout(sidebarHoverTimer)
+  if (sidebarCollapsed.value) {
+    // 手动展开：锁定状态，hover 离开不收回
+    manualExpanded = true
+    justCollapsed = false
+    sidebarCollapsed.value = false
+  } else {
+    collapseSidebar()
+  }
+}
 
 const currentProject = computed(() =>
   projects.value.find(p => p.id === currentProjectId.value) || null
@@ -121,6 +165,16 @@ const loadColumns = async () => {
 }
 const currentColumns = computed(() => columns.value)
 
+// 监听路由参数变化（浏览器前进/后退）
+watch(() => route.params.projectId, async (newId) => {
+  if (!newId || !projects.value.length) return
+  const id = Number(newId)
+  if (id && id !== currentProjectId.value && projects.value.find(p => p.id === id)) {
+    currentProjectId.value = id
+    await loadTasks(id)
+  }
+})
+
 // ==================== 初始化 ====================
 onMounted(async () => {
   await loadProjects()
@@ -133,15 +187,23 @@ const loadProjects = async () => {
     const { data } = await projectApi.getAll()
     projects.value = data.data
     if (data.data.length > 0 && !currentProjectId.value) {
-      await selectProject(data.data[0].id)
+      // 优先从路由参数恢复项目
+      const routeId = route.params.projectId ? Number(route.params.projectId) : null
+      const targetId = routeId && data.data.find(p => p.id === routeId)
+        ? routeId
+        : data.data[0].id
+      await selectProject(targetId, true)
     }
   } catch (e) {
     toast.value?.show('加载项目失败，请确认后端服务已启动', 'error')
   }
 }
 
-const selectProject = async (id) => {
+const selectProject = async (id, isInit = false) => {
   currentProjectId.value = id
+  if (!isInit) {
+    router.replace({ name: 'Kanban', params: { projectId: id } })
+  }
   await loadTasks(id)
 }
 
@@ -203,6 +265,8 @@ const deleteProject = async (proj) => {
       tasks.value = []
       if (projects.value.length > 0) {
         await selectProject(projects.value[0].id)
+      } else {
+        router.replace({ name: 'Kanban' })
       }
     }
     confirmModal.visible = false
@@ -229,14 +293,33 @@ const openTaskModal = (task, defaultStatus) => {
 }
 
 const handleTaskCreated = async (task) => {
-  tasks.value.push(task)
+  tasks.value.push({ ...task, comment_count: 0 })
   taskModal.visible = false
+  toast.value?.show('任务创建成功', 'success')
+}
+
+const handleInlineTaskCreated = async (task) => {
+  tasks.value.push({ ...task, comment_count: 0 })
   toast.value?.show('任务创建成功', 'success')
 }
 
 const handleTaskUpdated = async (task) => {
   const idx = tasks.value.findIndex(t => t.id === task.id)
-  if (idx !== -1) tasks.value[idx] = task
+  if (idx !== -1) {
+    // 合并更新，保留 comment_count 等列表接口才有的字段
+    tasks.value[idx] = { ...tasks.value[idx], ...task }
+  }
+}
+
+const handleCommentChanged = async (taskId) => {
+  const idx = tasks.value.findIndex(t => t.id === taskId)
+  if (idx !== -1) {
+    try {
+      const { data } = await taskApi.getByProject(currentProjectId.value)
+      const updated = data.data.find(t => t.id === taskId)
+      if (updated) tasks.value[idx] = updated
+    } catch { /* 静默 */ }
+  }
 }
 
 const confirmDeleteTask = (task) => {
@@ -298,6 +381,22 @@ const handleExport = async () => {
   overflow: hidden;
 }
 
+.sidebar-hover-zone {
+  flex-shrink: 0;
+  display: flex;
+  position: relative;
+}
+
+/* 折叠时扩大 hover 热区 */
+.sidebar-hover-zone::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -8px;
+  bottom: 0;
+  width: 8px;
+}
+
 .main-area {
   flex: 1;
   display: flex;
@@ -309,7 +408,7 @@ const handleExport = async () => {
 
 .sidebar-toggle {
   position: absolute;
-  top: 16px;
+  top: 23px;
   left: 12px;
   z-index: 20;
   width: 30px;

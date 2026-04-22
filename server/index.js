@@ -140,7 +140,12 @@ app.get('/api/projects/:id/tasks', async (req, res) => {
   const tasks = db.data.tasks
     .filter(t => t.project_id === projectId)
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || new Date(a.created_at) - new Date(b.created_at))
-  res.json({ success: true, data: tasks })
+  // 为每个任务附加评论数量
+  const tasksWithCount = tasks.map(t => ({
+    ...t,
+    comment_count: db.data.comments.filter(c => c.task_id === t.id).length
+  }))
+  res.json({ success: true, data: tasksWithCount })
 })
 
 // POST /api/tasks - 新建任务
