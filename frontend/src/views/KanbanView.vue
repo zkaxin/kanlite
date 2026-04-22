@@ -52,6 +52,7 @@
         @change-year="handleYearChange"
         @change-sprint="handleSprintChange"
         @create-sprint="handleCreateSprint"
+        @columns-changed="refreshCurrentProject"
       />
     </div>
 
@@ -98,7 +99,7 @@ import TaskModal from '../components/TaskModal.vue'
 import ProjectModal from '../components/ProjectModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
-import { projectApi, taskApi, columnApi, exportData, sprintApi, commentApi } from '../api'
+import { projectApi, taskApi, exportData, sprintApi, commentApi } from '../api'
 
 const route = useRoute()
 const router = useRouter()
@@ -177,17 +178,20 @@ const confirmModal = reactive({
   onConfirm: null
 })
 
-// 列数据
-const columns = ref([])
-const loadColumns = async () => {
+// 列数据（从当前 project.columns 取，项目级）
+const currentColumns = computed(() => {
+  if (!currentProject.value?.columns?.length) return []
+  return [...currentProject.value.columns]
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+})
+
+// 列变更后重新加载项目数据（刷新 columns）
+const refreshCurrentProject = async () => {
   try {
-    const { data } = await columnApi.getAll()
-    columns.value = data.data
-  } catch {
-    columns.value = []
-  }
+    const { data } = await projectApi.getAll()
+    projects.value = data.data
+  } catch { /* 静默 */ }
 }
-const currentColumns = computed(() => columns.value)
 
 // 监听路由参数变化（浏览器前进/后退）
 watch(() => route.params.projectId, async (newId) => {
@@ -200,7 +204,6 @@ watch(() => route.params.projectId, async (newId) => {
 // ==================== 初始化 ====================
 onMounted(async () => {
   await loadProjects()
-  await loadColumns()
 })
 
 // ==================== 项目操作 ====================

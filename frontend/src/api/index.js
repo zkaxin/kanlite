@@ -14,13 +14,13 @@ export const projectApi = {
   delete: (id) => http.delete(`/projects/${id}`)
 }
 
-// 列接口
+// 列接口（项目级）
 export const columnApi = {
-  getAll: () => http.get('/columns'),
-  create: (label, color) => http.post('/columns', { label, color }),
-  update: (id, data) => http.put(`/columns/${id}`, data),
-  delete: (id) => http.delete(`/columns/${id}`),
-  reorder: (orders) => http.patch('/columns/reorder', { orders })
+  getAll: (projectId) => http.get(`/projects/${projectId}/columns`),
+  create: (projectId, label, color) => http.post(`/projects/${projectId}/columns`, { label, color }),
+  update: (projectId, colId, data) => http.put(`/projects/${projectId}/columns/${colId}`, data),
+  delete: (projectId, colId) => http.delete(`/projects/${projectId}/columns/${colId}`),
+  reorder: (projectId, orders) => http.patch(`/projects/${projectId}/columns/reorder`, { orders })
 }
 
 // Sprint 接口

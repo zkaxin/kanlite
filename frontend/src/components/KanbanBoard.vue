@@ -29,7 +29,7 @@
     <!-- 看板列区域 -->
     <div ref="columnsWrapper" class="columns-wrapper">
       <KanbanColumn
-        v-for="col in columns"
+        v-for="col in columnsList"
         :key="col.status"
         :column="col"
         :tasks="getTasksByStatus(col.status)"
@@ -193,7 +193,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'add-task', 'edit-task', 'delete-task', 'reorder', 'task-created',
-  'change-year', 'change-sprint', 'create-sprint'
+  'change-year', 'change-sprint', 'create-sprint', 'columns-changed'
 ])
 
 // 当前年份的 Sprint 列表
@@ -207,25 +207,39 @@ const currentSprintGoal = computed(() => {
   return s?.goal?.trim() || ''
 })
 
-// 列数据（从后端获取）
-const columns = ref([])
+// 列数据（从 project.columns 取，不再单独请求后端）
+const columns = computed(() => {
+  if (!props.project?.columns?.length) return []
+  return [...props.project.columns]
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map(c => ({
+      status: c.id,
+      label: c.label,
+      color: c.color
+    }))
+})
+
+// 列数据可变副本（用于拖拽乐观更新）
+const columnsList = ref([])
+
+const syncColumnsToList = () => {
+  columnsList.value = columns.value.map(c => ({ ...c }))
+}
 
 const loadColumns = async () => {
+  if (props.project?.columns?.length) {
+    syncColumnsToList()
+    return
+  }
   try {
-    const { data } = await columnApi.getAll()
-    columns.value = data.data.map(c => ({
+    const { data } = await columnApi.getAll(props.project.id)
+    columnsList.value = data.data.map(c => ({
       status: c.id,
       label: c.label,
       color: c.color
     }))
   } catch {
-    // 后端不可用时 fallback 到默认列
-    columns.value = [
-      { status: 'todo',   label: '待办',   color: '#6239F6' },
-      { status: 'doing',  label: '进行中', color: '#297AF2' },
-      { status: 'review', label: '待审核', color: '#8B5CF6' },
-      { status: 'done',   label: '已完成', color: '#10B981' }
-    ]
+    columnsList.value = []
   }
 }
 
@@ -238,7 +252,7 @@ onMounted(() => {
 })
 
 // 列级拖拽排序
-watch(columns, async (val) => {
+watch(columnsList, async (val) => {
   if (val.length && columnsWrapper.value) {
     await nextTick()
     initColumnSortable()
@@ -263,14 +277,14 @@ const initColumnSortable = () => {
       const { oldIndex, newIndex } = evt
       if (oldIndex === newIndex) return
       // 乐观更新本地顺序
-      const moved = columns.value.splice(oldIndex, 1)[0]
-      columns.value.splice(newIndex, 0, moved)
+      const moved = columnsList.value.splice(oldIndex, 1)[0]
+      columnsList.value.splice(newIndex, 0, moved)
       // 同步后端
-      const orders = columns.value.map((c, i) => ({
+      const orders = columnsList.value.map((c, i) => ({
         id: c.status,
         sort_order: i
       }))
-      columnApi.reorder(orders).catch(() => loadColumns())
+      columnApi.reorder(props.project?.id, orders).catch(() => loadColumns())
     }
   })
 }
@@ -400,20 +414,11 @@ watch(showAddColumn, async (val) => {
 const createColumn = async () => {
   if (!newColumnName.value.trim()) return
   try {
-    const { data } = await columnApi.create(newColumnName.value.trim(), newColumnColor.value)
-    columns.value.push({
-      status: data.data.id,
-      label: data.data.label,
-      color: data.data.color
-    })
+    const { data } = await columnApi.create(props.project.id, newColumnName.value.trim(), newColumnColor.value)
+    // 通知父组件更新 project（因为 columns 是 computed 从 project 取的）
+    emit('columns-changed')
     showAddColumn.value = false
   } catch {
-    // fallback：本地添加
-    columns.value.push({
-      status: `local_${Date.now()}`,
-      label: newColumnName.value.trim(),
-      color: newColumnColor.value
-    })
     showAddColumn.value = false
   }
 }
@@ -421,27 +426,29 @@ const createColumn = async () => {
 // 重命名列
 const handleRenameColumn = async ({ status, label }) => {
   try {
-    await columnApi.update(status, { label })
-    const col = columns.value.find(c => c.status === status)
-    if (col) col.label = label
+    await columnApi.update(props.project.id, status, { label })
+    emit('columns-changed')
   } catch { /* 静默失败 */ }
 }
 
 // 删除列
 const handleDeleteColumn = async (status) => {
-  if (!confirm('确定删除此列？列中的任务将移到「待办」。')) return
+  if (!confirm('确定删除此列？列中的任务将移到第一列。')) return
   try {
-    await columnApi.delete(status)
-    columns.value = columns.value.filter(c => c.status !== status)
-  } catch {
-    columns.value = columns.value.filter(c => c.status !== status)
-  }
+    await columnApi.delete(props.project.id, status)
+    emit('columns-changed')
+  } catch { /* 静默失败 */ }
 }
 
 const getTasksByStatus = (status) =>
   props.tasks.filter(t => t.status === status)
 
 const handleReorder = (orders) => emit('reorder', orders)
+
+// 列变更后同步列表
+watch(() => props.project?.columns, () => {
+  syncColumnsToList()
+}, { deep: true })
 </script>
 
 <style scoped>

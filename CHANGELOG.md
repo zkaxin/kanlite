@@ -7,6 +7,29 @@
 
 ---
 
+## [0.6.0] - 2026-04-23
+
+### 新增
+- **项目级列管理**：列（columns）从全局共享改为项目级独立管理，每个项目拥有独立的列配置（ID、标签、颜色、排序）
+- **新建项目自动创建默认列**：新项目自动创建 5 列——需求池（col_review）、待办（col_todo）、进行中（col_doing）、待审核（col_verify）、已完成（col_done）
+- **动态列 ID 体系**：自定义列自动递增命名（col_1、col_2...），`next_column_num` 计数器持久化
+- **列变更实时同步**：添加/重命名/删除列后通过 `columns-changed` 事件刷新父组件，无需手动刷新页面
+- **数据自动迁移**：首次启动时将全局 `columns` 数据迁移到各项目，确保老数据兼容，`_meta._columns_migrated` 标志防止重复迁移
+
+### 变更
+- **列 API 路径重构**：所有列接口从 `/api/columns/*` 改为 `/api/projects/:id/columns/*`，前后端同步更新
+- **列数据嵌入项目**：`GET /api/projects` 返回每个项目的 `columns` 数组，前端从 `project.columns` 读取，不再单独请求列接口
+- **KanbanBoard 列拖拽修复**：新增 `columnsList` ref 作为列的可变副本（computed 只读不可 splice），拖拽乐观更新改用 `columnsList`
+- **TaskModal 状态下拉更新**：`fallbackColumns` 匹配新的 5 列默认 ID（col_* 前缀）
+- **导出格式调整**：`/api/export` 不再返回全局 `columns`，列数据已内嵌在各项目中
+
+### 修复
+- **列拖拽排序静默失败**：`columns` 改为 `computed` 后 `splice()` 不生效，新增 `columnsList` ref 解决
+- **新项目列下拉为空**：`fallbackColumns` 使用旧 ID 导致新项目任务弹窗状态列表不匹配，已更新为新默认列 ID
+- **删除列任务迁移范围错误**：删除列时只迁移该项目下该列的任务，不影响其他项目
+
+---
+
 ## [0.5.0] - 2026-04-23
 
 ### 新增

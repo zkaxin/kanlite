@@ -24,20 +24,23 @@ const DB_PATH = join(DATA_DIR, 'kanban.json')
 
 if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
 
+// 默认 5 列模板
+const DEFAULT_COLUMNS = [
+  { id: 'col_review', label: '需求池', color: '#8B5CF6', sort_order: 0 },
+  { id: 'col_todo',   label: '待办',   color: '#297AF2', sort_order: 1 },
+  { id: 'col_doing',  label: '进行中', color: '#297AF2', sort_order: 2 },
+  { id: 'col_verify', label: '待审核', color: '#8b5cf6', sort_order: 3 },
+  { id: 'col_done',   label: '已完成', color: '#10B981', sort_order: 4 }
+]
+
 const defaultData = {
   projects: [
-    { id: genId(), name: '我的第一个项目', created_at: new Date().toISOString() }
-  ],
-  columns: [
-    { id: 'todo',   label: '待办',   color: '#6239F6', sort_order: 0 },
-    { id: 'doing',  label: '进行中', color: '#297AF2', sort_order: 1 },
-    { id: 'review', label: '待审核', color: '#8B5CF6', sort_order: 2 },
-    { id: 'done',   label: '已完成', color: '#10B981', sort_order: 3 }
+    { id: genId(), name: '我的第一个项目', created_at: new Date().toISOString(), columns: DEFAULT_COLUMNS.map(c => ({ ...c })), next_column_num: 1 }
   ],
   tasks: [],
   sprints: [],
   comments: [],
-  _meta: { next_column_num: 5 }
+  _meta: {}
 }
 
 const adapter = new JSONFile(DB_PATH)
@@ -46,10 +49,6 @@ const db = new Low(adapter, defaultData)
 await db.read()
 // 确保默认数据存在
 if (!db.data.projects) db.data = defaultData
-// 确保列数据存在（兼容旧数据库）
-if (!db.data.columns) {
-  db.data.columns = defaultData.columns
-}
 // 确保评论数据存在
 if (!db.data.comments) {
   db.data.comments = []
@@ -58,14 +57,30 @@ if (!db.data.comments) {
 if (!db.data.sprints) {
   db.data.sprints = []
 }
-// 确保 next_column_num 存在（兼容旧数据库）
-if (!db.data._meta.next_column_num) {
-  db.data._meta.next_column_num = 5
-}
 // 为现有任务补充 sprint_id（兼容旧数据）
 db.data.tasks.forEach(t => {
   if (!t.sprint_id) t.sprint_id = null
 })
+
+// 数据迁移：全局列 → 项目级列
+if (db.data._meta._columns_migrated !== true && db.data.columns) {
+  for (const proj of db.data.projects) {
+    // 把全局列复制给项目（保持原列 ID，任务 status 不需要改）
+    proj.columns = db.data.columns.map(c => ({ ...c }))
+    proj.next_column_num = proj.next_column_num || db.data._meta.next_column_num || 1
+  }
+  delete db.data.columns
+  db.data._meta._columns_migrated = true
+} else if (!db.data._meta._columns_migrated) {
+  // 全局列不存在但有旧项目，给无 columns 的项目补上默认列
+  for (const proj of db.data.projects) {
+    if (!proj.columns || !proj.columns.length) {
+      proj.columns = DEFAULT_COLUMNS.map(c => ({ ...c }))
+      proj.next_column_num = proj.next_column_num || 1
+    }
+  }
+  db.data._meta._columns_migrated = true
+}
 // 数据迁移：为没有 Sprint 的项目创建初始 Sprint-260423，并将该项目的无归属任务归入
 if (db.data._meta._sprint_migrated !== true) {
   const projectIds = [...new Set(db.data.projects.map(p => p.id))]
@@ -148,7 +163,13 @@ app.post('/api/projects', async (req, res) => {
   }
   await db.read()
   const id = genUniqueId()
-  const project = { id, name: name.trim(), created_at: new Date().toISOString() }
+  const project = {
+    id,
+    name: name.trim(),
+    created_at: new Date().toISOString(),
+    columns: DEFAULT_COLUMNS.map(c => ({ ...c })),
+    next_column_num: 1
+  }
   db.data.projects.push(project)
   await db.write()
   res.json({ success: true, data: project })
@@ -501,41 +522,51 @@ app.delete('/api/comments/:id', async (req, res) => {
   res.json({ success: true })
 })
 
-// ==================== 列接口 ====================
+// ==================== 列接口（项目级）====================
 
-// GET /api/columns - 获取所有列
-app.get('/api/columns', async (req, res) => {
+// GET /api/projects/:id/columns - 获取项目列
+app.get('/api/projects/:id/columns', async (req, res) => {
+  const projectId = req.params.id
   await db.read()
-  const columns = [...db.data.columns].sort((a, b) => a.sort_order - b.sort_order)
+  const proj = db.data.projects.find(p => p.id === projectId)
+  if (!proj) return res.status(404).json({ success: false, message: '项目不存在' })
+  const columns = [...(proj.columns || [])].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
   res.json({ success: true, data: columns })
 })
 
-// POST /api/columns - 新建列
-app.post('/api/columns', async (req, res) => {
+// POST /api/projects/:id/columns - 新建列
+app.post('/api/projects/:id/columns', async (req, res) => {
+  const projectId = req.params.id
   const { label, color } = req.body
   if (!label?.trim()) {
     return res.status(400).json({ success: false, message: '列名称不能为空' })
   }
   await db.read()
-  const maxOrder = db.data.columns.reduce((m, c) => Math.max(m, c.sort_order ?? 0), -1)
-  const id = `custom_${db.data._meta.next_column_num++}`
+  const proj = db.data.projects.find(p => p.id === projectId)
+  if (!proj) return res.status(404).json({ success: false, message: '项目不存在' })
+  if (!proj.columns) proj.columns = []
+  const maxOrder = proj.columns.reduce((m, c) => Math.max(m, c.sort_order ?? 0), -1)
+  const colId = `col_${proj.next_column_num || 0}`
+  proj.next_column_num = (proj.next_column_num || 0) + 1
   const column = {
-    id,
+    id: colId,
     label: label.trim(),
     color: color || '#8b8b8b',
     sort_order: maxOrder + 1
   }
-  db.data.columns.push(column)
+  proj.columns.push(column)
   await db.write()
   res.json({ success: true, data: column })
 })
 
-// PUT /api/columns/:id - 更新列（重命名 / 改色）
-app.put('/api/columns/:id', async (req, res) => {
-  const { id } = req.params
+// PUT /api/projects/:id/columns/:colId - 更新列（重命名 / 改色）
+app.put('/api/projects/:id/columns/:colId', async (req, res) => {
+  const { id: projectId, colId } = req.params
   const { label, color } = req.body
   await db.read()
-  const col = db.data.columns.find(c => c.id === id)
+  const proj = db.data.projects.find(p => p.id === projectId)
+  if (!proj) return res.status(404).json({ success: false, message: '项目不存在' })
+  const col = (proj.columns || []).find(c => c.id === colId)
   if (!col) return res.status(404).json({ success: false, message: '列不存在' })
   if (label?.trim()) col.label = label.trim()
   if (color) col.color = color
@@ -543,33 +574,38 @@ app.put('/api/columns/:id', async (req, res) => {
   res.json({ success: true, data: col })
 })
 
-// DELETE /api/columns/:id - 删除列
-app.delete('/api/columns/:id', async (req, res) => {
-  const { id } = req.params
+// DELETE /api/projects/:id/columns/:colId - 删除列
+app.delete('/api/projects/:id/columns/:colId', async (req, res) => {
+  const { id: projectId, colId } = req.params
   await db.read()
-  const col = db.data.columns.find(c => c.id === id)
-  if (!col) return res.status(404).json({ success: false, message: '列不存在' })
-  db.data.columns = db.data.columns.filter(c => c.id !== id)
+  const proj = db.data.projects.find(p => p.id === projectId)
+  if (!proj) return res.status(404).json({ success: false, message: '项目不存在' })
+  if (!proj.columns) proj.columns = []
+  proj.columns = proj.columns.filter(c => c.id !== colId)
   // 该列下的任务移到最左侧的列
-  const firstCol = [...db.data.columns].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))[0]
+  const firstCol = [...proj.columns].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))[0]
   if (firstCol) {
     db.data.tasks.forEach(t => {
-      if (t.status === id) t.status = firstCol.id
+      if (t.project_id === projectId && t.status === colId) t.status = firstCol.id
     })
   }
   await db.write()
   res.json({ success: true })
 })
 
-// PATCH /api/columns/reorder - 列排序
-app.patch('/api/columns/reorder', async (req, res) => {
+// PATCH /api/projects/:id/columns/reorder - 列排序
+app.patch('/api/projects/:id/columns/reorder', async (req, res) => {
+  const projectId = req.params.id
   const { orders } = req.body // [{id, sort_order}]
   if (!Array.isArray(orders)) {
     return res.status(400).json({ success: false, message: '参数格式错误' })
   }
   await db.read()
+  const proj = db.data.projects.find(p => p.id === projectId)
+  if (!proj) return res.status(404).json({ success: false, message: '项目不存在' })
+  if (!proj.columns) proj.columns = []
   for (const { id, sort_order } of orders) {
-    const col = db.data.columns.find(c => c.id === id)
+    const col = proj.columns.find(c => c.id === id)
     if (col) col.sort_order = sort_order
   }
   await db.write()
@@ -586,7 +622,6 @@ app.get('/api/export', async (req, res) => {
       tasks: db.data.tasks,
       sprints: db.data.sprints,
       comments: db.data.comments,
-      columns: db.data.columns,
       exported_at: new Date().toISOString()
     }
   })

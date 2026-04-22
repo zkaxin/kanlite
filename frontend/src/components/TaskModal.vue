@@ -193,10 +193,11 @@ const props = defineProps({
 const emit = defineEmits(['close', 'task-created', 'task-updated', 'comment-changed'])
 
 const fallbackColumns = [
-  { id: 'todo', label: '待办' },
-  { id: 'doing', label: '进行中' },
-  { id: 'review', label: '待审核' },
-  { id: 'done', label: '已完成' }
+  { id: 'col_review', label: '需求池' },
+  { id: 'col_todo', label: '待办' },
+  { id: 'col_doing', label: '进行中' },
+  { id: 'col_verify', label: '待审核' },
+  { id: 'col_done', label: '已完成' }
 ]
 
 const isEdit = ref(false)
