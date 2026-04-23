@@ -227,7 +227,7 @@
           <div class="arch-card">
             <div class="arch-icon"><i class="bi bi-file-earmark-code"></i></div>
             <h4>JSON 文件存储</h4>
-            <p>使用 lowdb 管理，数据存储在单个 JSON 文件中，零配置、易备份、易迁移。</p>
+            <p>使用 SQLite 关系数据库存储，基于 better-sqlite3 驱动，支持 WAL 模式、外键级联删除，高性能且数据可靠。</p>
           </div>
           <div class="arch-card">
             <div class="arch-icon"><i class="bi bi-arrow-repeat"></i></div>
@@ -282,8 +282,8 @@
           <div class="tech-item">
             <div class="tech-logo">📦</div>
             <div class="tech-info">
-              <h4>lowdb</h4>
-              <p>JSON 文件数据库</p>
+              <h4>SQLite</h4>
+              <p>关系数据库 (better-sqlite3)</p>
             </div>
           </div>
           <div class="tech-item">

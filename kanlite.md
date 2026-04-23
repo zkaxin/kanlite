@@ -35,8 +35,8 @@ KanLite 是一款面向个人开发者和独立工作者的轻量级看板工具
 | **定位** | 个人轻量级多项目看板 |
 | **设计风格** | PartnerShare 科技紫蓝风（渐变 #6239F6→#297AF2，冷色底 #F5F7FD） |
 | **核心交互** | 拖拽 |
-| **数据存储** | 本地 JSON 文件（lowdb） |
-| **版本** | v0.6.0 |
+| **数据存储** | SQLite 关系数据库（better-sqlite3），WAL 模式 |
+| **版本** | v0.9.0 |
 
 ### 设计原则
 
@@ -57,14 +57,16 @@ KanLite 是一款面向个人开发者和独立工作者的轻量级看板工具
 
 ### Landing Page（`/`）
 
-产品介绍页，包含：
+产品介绍页，支持多版本切换：
 
 - **导航栏** — Logo + 「进入看板」按钮（固定顶部，毛玻璃背景）
 - **Hero 区域** — 标题、描述、CTA 按钮、模拟看板预览图
 - **核心功能** — 6 宫格功能卡片（拖拽排序、多项目、自定义列、优先级、备份、响应式）
-- **技术栈** — Vue 3 / Vite / Node.js / SortableJS
+- **技术栈** — Vue 3 / Vite / SQLite / Node.js / SortableJS
 - **CTA 区域** — 再次引导进入看板
 - **页脚** — Logo + 技术信息
+
+**LandingV1 / LandingV2 切换：** 右上角浮窗下拉菜单可切换两个版本的介绍页。
 
 ### 看板页面（`/kanban`）
 
@@ -100,24 +102,26 @@ KanLite 是一款面向个人开发者和独立工作者的轻量级看板工具
 | 创建项目 | 侧边栏底部「新建项目」按钮 | 弹窗输入名称，自动创建 5 个默认列 |
 | 切换项目 | 点击侧边栏项目名 | 自动加载该项目 Sprint 和任务 |
 | 重命名项目 | 项目上 hover → ✏️ 按钮 | 弹窗输入新名称 |
-| 删除项目 | 项目上 hover → 🗑️ 按钮 | 二次确认后删除，级联清除任务、Sprint、评论 |
+| 删除项目 | 项目上 hover → 🗑️ 按钮 | 二次确认后删除，FK CASCADE 级联清除任务、Sprint、评论 |
 | 项目排序 | 拖拽侧边栏项目 | 乐观更新，失败自动回滚 |
 
 **新建项目默认列：**
 
 | 列 ID | 默认名称 | 颜色 |
 |--------|---------|------|
-| col_review | 需求池 | — |
-| col_todo | 待办 | — |
-| col_doing | 进行中 | — |
-| col_verify | 待审核 | — |
-| col_done | 已完成 | — |
+| review | 需求池 | #8B5CF6 |
+| custom_1 | 待办 | #297AF2 |
+| custom_4 | 进行中 | #297AF2 |
+| custom_6 | 待审核 | #8b5cf6 |
+| custom_5 | 已完成 | #10B981 |
+
+> 注：列 ID 沿用了从 lowdb 迁移时的原始 ID 命名（早期全局列 ID），新建自定义列使用 `col_N` 格式递增。
 
 **路由参数化：** 切换项目时 URL 更新为 `/kanban/:projectId`，刷新页面保持当前项目上下文，支持浏览器前进/后退。
 
 ### 2. 看板列管理
 
-列是项目级的，每个项目拥有独立的列配置。
+列是项目级的，每个项目拥有独立的列配置，以 JSON 数组形式存储在 `projects.columns` 字段中。
 
 | 操作 | 方式 | 说明 |
 |------|------|------|
@@ -126,7 +130,7 @@ KanLite 是一款面向个人开发者和独立工作者的轻量级看板工具
 | 删除列 | 列标题右侧 ⋮ 按钮 | 二次确认，该列任务自动移至最左侧列 |
 | 列排序 | 拖拽列头 | 乐观更新本地顺序，同步后端持久化 |
 
-**自定义列 ID 规则：** 预定义列使用 `col_*` 前缀（如 `col_review`），用户添加的列自动递增命名为 `col_1`、`col_2`...
+**自定义列 ID 规则：** 用户添加的列自动递增命名为 `col_1`、`col_2`...
 
 **预设颜色选项：** 🔴 #ef4444 | 🟡 #f59e0b | 🟢 #10b981 | 🔵 #6366f1 | 🟣 #8b5cf6 | 🩷 #ec4899 | 🩵 #06b6d4 | ⚪ #8b8b8b
 
@@ -181,7 +185,7 @@ KanLite 是一款面向个人开发者和独立工作者的轻量级看板工具
 
 #### 删除任务
 
-卡片 hover → 显示编辑/删除按钮 → 删除 → 二次确认弹窗
+卡片 hover → 显示编辑/删除按钮 → 删除 → 二次确认弹窗（FK CASCADE 自动删除关联评论）
 
 ### 4. 拖拽交互
 
@@ -212,14 +216,14 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 
 #### Sprint 数据模型
 
-| 字段 | 说明 |
-|------|------|
-| id | 6 位随机字符串 |
-| project_id | 所属项目 ID |
-| name | Sprint 名称（自动生成格式：Sprint-260423） |
-| end_date | 截止日期 |
-| goal | Sprint 目标描述 |
-| created_at | 创建时间 |
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | TEXT PK | 6 位随机字符串 |
+| project_id | TEXT NN (FK) | 所属项目 ID |
+| name | TEXT NN | Sprint 名称（自动生成格式：Sprint-yymmdd） |
+| end_date | TEXT NN | 截止日期 (YYYY-MM-DD) |
+| goal | TEXT | Sprint 目标描述 |
+| created_at | TEXT NN | 创建时间 |
 
 #### Sprint 筛选栏
 
@@ -231,8 +235,8 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 
 | 控件 | 功能 |
 |------|------|
-| 年份下拉 | 过滤显示该年份的 Sprint，降序排列 |
-| Sprint 下拉 | 选择查看的 Sprint，切换后加载该 Sprint 的任务 |
+| 年份下拉 (FilterSelect) | 过滤显示该年份的 Sprint，降序排列 |
+| Sprint 下拉 (FilterSelect) | 选择查看的 Sprint，切换后加载该 Sprint 的任务 |
 | 目标显示 | 当前选中 Sprint 的目标描述（有则显示） |
 | 新建 Sprint | 打开创建弹窗 |
 
@@ -247,13 +251,18 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 | 结束日期 | ✅ | 日历选择器（vanilla-calendar-pro v3），禁选过去日期 |
 | Sprint 名称 | ❌ | 留空自动根据截止日期生成（如 Sprint-260423） |
 | Sprint 目标 | ❌ | 描述本次 Sprint 目标 |
-| 复制未完成卡片 | ❌ | 开关，开启后从上一个 Sprint 复制进度 <100% 的任务（进度重置为 0） |
+| 复制未完成卡片 | ❌ | 开关，开启后从上一个 Sprint 复制 progress <100% 的任务（进度重置为 0） |
 
 创建后自动选中新建的 Sprint。
 
+#### 删除 Sprint
+
+- 若同项目存在其他 Sprint → 该 Sprint 的任务自动转移到最新 Sprint
+- 若无其他 Sprint → 孤立任务及关联评论一同删除
+
 #### 任务归属
 
-- 每条任务必须归属某个 Sprint（`task.sprint_id`）
+- 每条任务必须归属某个 Sprint（`task.sprint_id`，允许为 NULL）
 - 行内快速添加的任务默认归属当前选中的 Sprint
 - Sprint 之间任务隔离，不会跨 Sprint 显示
 
@@ -284,7 +293,7 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 
 - 点击评论右侧 ✏️ 按钮
 - 行内编辑，Enter 保存，Esc 取消
-- 编辑后显示「(已编辑)」标记
+- 编辑后显示「(已编辑)」标记（`updated_at` 字段）
 
 #### 删除评论
 
@@ -294,7 +303,7 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 
 #### 评论数
 
-- 卡片列表显示评论数（`comment_count`）
+- 卡片列表显示评论数（SQL 子查询 `comment_count`）
 - TaskModal 评论标题显示 `(3)` 计数
 
 ### 8. 数据备份
@@ -303,7 +312,7 @@ Sprint 是**项目级**的，每个项目拥有独立的 Sprint 列表。
 
 - 导出所有项目、任务、Sprint、评论数据为 JSON 文件
 - 文件名格式：`axin-kanban-backup-YYYY-MM-DD.json`
-- 列数据内嵌在各项目中（无全局 columns）
+- 列数据内嵌在各项目中（columns JSON 字段已解析为数组）
 
 ### 9. 侧边栏
 
@@ -359,7 +368,7 @@ TaskModal 编辑模式下，所有字段编辑后自动保存，无手动「保�
 |------|---------|
 | 删除项目 | ConfirmModal 弹窗 |
 | 删除任务 | ConfirmModal 弹窗 |
-| 删除列 | 浏览器原生 confirm |
+| 删除列 | ConfirmModal 弹窗 |
 | 删除评论 | 内联两步确认（首次点击变确认态，再次点击执行） |
 
 ### Toast 消息
@@ -376,58 +385,66 @@ TaskModal 编辑模式下，所有字段编辑后自动保存，无手动「保�
 
 ## 数据模型
 
-### 核心实体
+### SQLite 表结构
 
 ```
-Project（项目）
-├── id: 6位随机字符串
-├── name: 项目名称
-├── columns: 列配置数组
-│   └── { id, label, color, sort_order }
-├── sort_order: 排序序号
-└── next_column_num: 自定义列计数器
+projects 表
+├── id          TEXT PRIMARY KEY      -- 6位随机字符串
+├── name        TEXT NOT NULL         -- 项目名称
+├── sort_order  INTEGER DEFAULT 0     -- 排序序号
+├── columns     TEXT NOT NULL         -- 列配置 JSON: [{id, label, color, sort_order}]
+├── next_column_num INTEGER DEFAULT 1 -- 自定义列计数器
+└── created_at  TEXT NOT NULL         -- 创建时间 (ISO 8601)
 
-Task（任务）
-├── id: 6位随机字符串
-├── project_id: 所属项目
-├── sprint_id: 所属Sprint
-├── title: 标题
-├── desc: 描述
-├── status: 列ID（如 col_todo）
-├── priority: high/medium/low
-├── progress: 0-100
-├── sort_order: 排序序号
-├── created_at: 创建时间
-└── completed_at: 完成时间
+tasks 表
+├── id            TEXT PRIMARY KEY
+├── project_id    TEXT NOT NULL (FK → projects.id ON DELETE CASCADE)
+├── sprint_id     TEXT (FK → sprints.id, 可为空)
+├── title         TEXT NOT NULL
+├── desc          TEXT DEFAULT ''
+├── status        TEXT NOT NULL        -- 列ID (如 "review", "custom_1")
+├── priority      TEXT DEFAULT 'medium' -- high/medium/low
+├── progress      INTEGER DEFAULT 0   -- 0-100
+├── completed_at  TEXT                 -- 完成时间 (可为空)
+├── sort_order    INTEGER DEFAULT 0
+└── created_at    TEXT NOT NULL
 
-Sprint（迭代）
-├── id: 6位随机字符串
-├── project_id: 所属项目
-├── name: Sprint名称（如 Sprint-260423）
-├── end_date: 截止日期
-├── goal: 目标描述
-└── created_at: 创建时间
+sprints 表
+├── id          TEXT PRIMARY KEY
+├── project_id  TEXT NOT NULL (FK → projects.id ON DELETE CASCADE)
+├── name        TEXT NOT NULL
+├── end_date    TEXT NOT NULL
+├── goal        TEXT DEFAULT ''
+└── created_at  TEXT NOT NULL
 
-Comment（评论）
-├── id: 6位随机字符串
-├── task_id: 所属任务
-├── content: 评论内容
-├── created_at: 创建时间
-└── updated_at: 更新时间
+comments 表
+├── id          TEXT PRIMARY KEY
+├── task_id     TEXT NOT NULL (FK → tasks.id ON DELETE CASCADE)
+├── content     TEXT NOT NULL
+├── created_at  TEXT NOT NULL
+└── updated_at  TEXT                 -- 编辑时间 (可为空)
+```
+
+### 核心实体关系
+
+```
+Project（项目）1 ── N Task（任务）
+Project（项目）1 ── N Sprint（迭代）
+  Sprint（迭代）1 ── N Task（任务）
+  Task（任务）1 ── N Comment（评论）
 ```
 
 ### ID 体系
 
-所有实体使用 6 位字母+数字随机字符串（如 `Hvi4DD`），容量约 62⁶ ≈ 568 亿。`genUniqueId()` 函数确保不碰撞。
+所有实体使用 6 位字母+数字随机字符串（如 `Hvi4DD`），容量约 62⁶ ≈ 568 亿。`genUniqueId()` 函数查询已有 ID 后确保不碰撞。
 
-### 数据迁移
+### 数据迁移历史
 
-系统首次启动时自动执行数据迁移：
-
-| 版本 | 迁移内容 | 标志位 |
-|------|---------|--------|
-| v0.5.0 | 为无 Sprint 的项目创建默认 Sprint，归入无归属任务 | `_meta._sprint_migrated` |
-| v0.6.0 | 全局 columns 迁移到各项目内嵌 | `_meta._columns_migrated` |
+| 版本 | 迁移内容 | 说明 |
+|------|---------|------|
+| v0.5.0 | 为无 Sprint 的项目创建默认 Sprint | 归入无归属任务 |
+| v0.6.0 | 全局 columns 迁移到各项目内嵌 | lowdb 时代迁移 |
+| **v0.9.0** | **lowdb (JSON) → better-sqlite3 (SQLite)** | **首次启动自动迁移：读 kanban.json → INSERT 4张表 → 归档旧文件** |
 
 ---
 
@@ -441,7 +458,7 @@ Comment（评论）
 | Vite | 构建工具 |
 | Vue Router | 路由管理（`/`、`/kanban/:projectId?`） |
 | SortableJS | 拖拽排序引擎 |
-| vanilla-calendar-pro v3 | Sprint 日期选择器 |
+| vanilla-calendar-pro v3 | Sprint 日期选择器（导出名 `Calendar`） |
 | Bootstrap Icons | 图标库 |
 | 自定义 CSS | 科技紫蓝设计风格 |
 
@@ -449,37 +466,48 @@ Comment（评论）
 
 | 技术 | 用途 |
 |------|------|
-| Node.js + Express | HTTP 服务（端口 3001） |
-| lowdb | JSON 文件数据库 |
+| Node.js v22 LTS + Express | HTTP 服务（端口 3001） |
+| **better-sqlite3** | **SQLite 同步数据库驱动** |
+| WAL 模式 | 提升并发读性能 |
+| 外键级联删除 (FK CASCADE) | 自动清理关联数据（删项目→删任务/Sprint；删任务→删评论） |
+
+### 数据文件
+
+| 文件 | 说明 |
+|------|------|
+| `server/data/kanban.db` | SQLite 主数据库文件 |
+| `server/data/kanban.json.archive` | 原 lowdb JSON 数据归档（v0.9.0 迁移后自动生成） |
 
 ### API 概览
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/projects` | 获取所有项目（含列配置） |
+| GET | `/api/projects` | 获取所有项目（含解析后的 columns 数组） |
 | POST | `/api/projects` | 创建项目（自动创建 5 默认列） |
 | PUT | `/api/projects/:id` | 重命名项目 |
-| DELETE | `/api/projects/:id` | 删除项目（级联清理） |
+| DELETE | `/api/projects/:id` | 删除项目（FK CASCADE） |
 | PATCH | `/api/projects/reorder` | 项目排序 |
-| GET | `/api/projects/:id/columns` | 获取项目列 |
-| POST | `/api/projects/:id/columns` | 添加列 |
+| GET | `/api/projects/:id/columns` | 获取项目列（从 columns JSON 解析） |
+| POST | `/api/projects/:id/columns` | 添加列（更新 projects.columns JSON） |
 | PUT | `/api/projects/:id/columns/:colId` | 重命名列 |
-| DELETE | `/api/projects/:id/columns/:colId` | 删除列（任务迁移） |
+| DELETE | `/api/projects/:id/columns/:colId` | 删除列（任务迁移至最左列） |
 | PATCH | `/api/projects/:id/columns/reorder` | 列排序 |
 | GET | `/api/projects/:id/sprints` | 获取项目 Sprint 列表 |
-| POST | `/api/sprints` | 创建 Sprint |
+| POST | `/api/sprints` | 创建 Sprint（支持复制未完成任务） |
 | PUT | `/api/sprints/:id` | 更新 Sprint |
-| GET | `/api/sprints/:id/tasks` | 获取 Sprint 下所有任务 |
+| DELETE | `/api/sprints/:id` | 删除 Sprint（转移或孤立删除任务） |
+| GET | `/api/sprints/:id/tasks` | 获取 Sprint 下所有任务（含 comment_count 子查询） |
 | POST | `/api/tasks` | 创建任务 |
 | PUT | `/api/tasks/:id` | 更新任务 |
-| DELETE | `/api/tasks/:id` | 删除任务 |
-| PATCH | `/api/tasks/:id/progress` | 更新进度 |
-| PATCH | `/api/tasks/reorder` | 任务排序 |
+| DELETE | `/api/tasks/:id` | 删除任务（FK CASCADE → 删评论） |
+| PATCH | `/api/tasks/:id/status` | 更新状态（拖拽场景） |
+| PATCH | `/api/tasks/:id/progress` | 更新进度（自动处理 completed_at） |
+| PATCH | `/api/tasks/reorder` | 批量更新任务排序（transaction） |
 | GET | `/api/tasks/:taskId/comments` | 获取任务评论 |
 | POST | `/api/tasks/:taskId/comments` | 发表评论 |
 | PUT | `/api/comments/:id` | 编辑评论 |
 | DELETE | `/api/comments/:id` | 删除评论 |
-| GET | `/api/export` | 导出全部数据 |
+| GET | `/api/export` | 导出全部数据（columns 已解析为数组） |
 
 ---
 
@@ -540,4 +568,4 @@ Comment（评论）
 
 ---
 
-*最后更新：v0.6.0 · 2026-04-23*
+*最后更新：v0.9.0 · 2026-04-23 · SQLite 数据库*

@@ -7,6 +7,44 @@
 
 ---
 
+## [0.9.0] - 2026-04-23
+
+### 重大变更
+
+- **数据库从 lowdb (JSON 文件) 迁移至 SQLite (better-sqlite3)**：后端存储引擎全面升级，数据可靠性大幅提升
+
+### 新增
+
+- **SQLite 数据库**：4 张表设计（projects / tasks / sprints / comments），WAL 模式提升并发读性能
+- **外键级联删除 (FK CASCADE)**：删项目→自动清理任务+Sprint+评论；删任务→自动删除关联评论
+- **数据自动迁移**：首次启动检测 `kanban.json` 并自动导入 SQLite，原文件归档为 `.archive`，零手动操作
+- **批量排序事务**：`PATCH /api/tasks/reorder` 使用 better-sqlite3 `transaction()` 保证原子性
+- **SQL 子查询**：`GET tasks` 列表通过 `SELECT COUNT(*) FROM comments WHERE task_id = ?` 附加 comment_count
+- **迁移方案文档**：新增 `server/sqlite-migration-plan.md`，含完整 DDL、迁移脚本、27 端点逐字段交叉验证报告
+
+### 变更
+
+- **后端 API 全部同步化**：better-sqlite3 同步 API 替代 lowdb 异步 read/write，消除所有 async/await
+- **GET /api/projects 返回值**：columns 字段自动 JSON.parse 解析为数组（SQLite 存 TEXT，前端期望 Array）
+- **GET /api/export 返回值**：导出时 columns 已解析为数组对象
+- **LandingV2.vue 技术栈文案**：lowdb/JSON文件数据库 → SQLite/关系数据库
+
+### 修复
+
+- **[关键] 空白列问题**：修复 GET /api/projects 返回 columns 为 JSON 字符串导致前端列渲染异常的 bug
+
+### 技术细节
+
+| 项目 | 变更前 | 变更后 |
+|------|--------|--------|
+| 数据库驱动 | lowdb (JSONFile) | better-sqlite3 |
+| 存储格式 | 单个 kanban.json | SQLite (kanban.db) |
+| API 模式 | async/await + db.read()/db.write() | 同步 .prepare().run()/.get()/.all() |
+| 外键约束 | 无（手动级联） | FK CASCADE |
+| 前端改动 | - | 零改动，API 完全兼容 |
+
+---
+
 ## [0.8.0] - 2026-04-23
 
 ### 修复
