@@ -9,13 +9,19 @@
         </div>
         <div class="board-filters">
           <!-- 年份选择 -->
-          <select class="filter-select" :value="selectedYear" @change="$emit('change-year', Number($event.target.value))">
-            <option v-for="y in availableYears" :key="y" :value="y">{{ y }}</option>
-          </select>
+          <FilterSelect
+            :model-value="selectedYear"
+            :options="availableYears.map(y => ({ value: y, label: String(y) }))"
+            prefix-icon="bi bi-calendar3"
+            @update:model-value="$emit('change-year', Number($event))"
+          />
           <!-- Sprint 选择 -->
-          <select class="filter-select" :value="selectedSprintId" @change="$emit('change-sprint', $event.target.value)">
-            <option v-for="s in yearSprints" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
+          <FilterSelect
+            :model-value="selectedSprintId"
+            :options="yearSprints.map(s => ({ value: s.id, label: s.name }))"
+            prefix-icon="bi bi-lightning"
+            @update:model-value="$emit('change-sprint', $event)"
+          />
           <!-- Sprint 目标 -->
           <span v-if="currentSprintGoal" class="sprint-goal">{{ currentSprintGoal }}</span>
         </div>
@@ -171,12 +177,24 @@
       </Transition>
     </Teleport>
   </div>
+
+  <!-- 删除列确认弹窗 -->
+  <ConfirmModal
+    :visible="confirmModal.visible"
+    :title="confirmModal.title"
+    :message="confirmModal.message"
+    :confirmText="confirmModal.confirmText"
+    @confirm="confirmModal.onConfirm && confirmModal.onConfirm()"
+    @cancel="confirmModal.visible = false"
+  />
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, reactive } from 'vue'
 import Sortable from 'sortablejs'
 import KanbanColumn from './KanbanColumn.vue'
+import ConfirmModal from './ConfirmModal.vue'
+import FilterSelect from './FilterSelect.vue'
 import { columnApi } from '../api'
 import { Calendar } from 'vanilla-calendar-pro'
 import 'vanilla-calendar-pro/styles/index.css'
@@ -195,6 +213,15 @@ const emit = defineEmits([
   'add-task', 'edit-task', 'delete-task', 'reorder', 'task-created',
   'change-year', 'change-sprint', 'create-sprint', 'columns-changed'
 ])
+
+// 通用确认弹窗状态
+const confirmModal = reactive({
+  visible: false,
+  title: '',
+  message: '',
+  confirmText: '确定',
+  onConfirm: null
+})
 
 // 当前年份的 Sprint 列表
 const yearSprints = computed(() =>
@@ -414,7 +441,7 @@ watch(showAddColumn, async (val) => {
 const createColumn = async () => {
   if (!newColumnName.value.trim()) return
   try {
-    const { data } = await columnApi.create(props.project.id, newColumnName.value.trim(), newColumnColor.value)
+    await columnApi.create(props.project.id, newColumnName.value.trim(), newColumnColor.value)
     // 通知父组件更新 project（因为 columns 是 computed 从 project 取的）
     emit('columns-changed')
     showAddColumn.value = false
@@ -432,12 +459,18 @@ const handleRenameColumn = async ({ status, label }) => {
 }
 
 // 删除列
-const handleDeleteColumn = async (status) => {
-  if (!confirm('确定删除此列？列中的任务将移到第一列。')) return
-  try {
-    await columnApi.delete(props.project.id, status)
-    emit('columns-changed')
-  } catch { /* 静默失败 */ }
+const handleDeleteColumn = (status) => {
+  confirmModal.title = '删除列'
+  confirmModal.message = '确定删除此列？列中的任务将移到第一列，操作不可撤销。'
+  confirmModal.confirmText = '删除'
+  confirmModal.onConfirm = async () => {
+    confirmModal.visible = false
+    try {
+      await columnApi.delete(props.project.id, status)
+      emit('columns-changed')
+    } catch { /* 静默失败 */ }
+  }
+  confirmModal.visible = true
 }
 
 const getTasksByStatus = (status) =>
@@ -506,36 +539,22 @@ watch(() => props.project?.columns, () => {
 .board-filters {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.filter-select {
-  padding: 6px 28px 6px 10px;
-  border: 1.5px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  color: var(--text-primary);
-  background: var(--bg-input);
-  outline: none;
-  cursor: pointer;
-  font-family: inherit;
-  appearance: auto;
-  transition: border-color 0.2s;
-}
-
-.filter-select:focus {
-  border-color: var(--accent);
+  gap: 6px;
 }
 
 .sprint-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
   color: var(--text-muted);
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: 4px;
+  padding: 4px 10px 4px 10px;
   border-left: 2px solid var(--border-color);
+  margin-left: 2px;
 }
 
 .btn-add-sprint {

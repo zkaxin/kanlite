@@ -190,7 +190,7 @@ onMounted(() => {
     chosenClass: 'sortable-chosen',
     swapThreshold: 0.15,
     invertedSwapThreshold: 0.8,
-    direction: 'horizontal',
+    direction: 'vertical',
     filter: '.task-card-actions, .add-card-btn, .col-menu-btn, .col-title-input, .inline-add-card',
     preventOnFilter: true,
     delay: 0,

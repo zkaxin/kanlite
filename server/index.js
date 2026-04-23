@@ -18,6 +18,20 @@ const genId = (len = 6) => {
   return id
 }
 
+// 确保 ID 唯一（防碰撞，需先 db.read()）
+// 注意: 函数体在 db.read() 之后调用时才会访问 db.data，此时 db 已初始化
+const genUniqueId = () => {
+  const allIds = new Set([
+    ...db.data.projects.map(p => String(p.id)),
+    ...db.data.tasks.map(t => String(t.id)),
+    ...db.data.sprints.map(s => String(s.id)),
+    ...db.data.comments.map(c => String(c.id))
+  ])
+  let id
+  do { id = genId() } while (allIds.has(id))
+  return id
+}
+
 // ==================== 数据库初始化 ====================
 const DATA_DIR = join(__dirname, 'data')
 const DB_PATH = join(DATA_DIR, 'kanban.json')
@@ -115,19 +129,6 @@ console.log(`📂 数据库路径: ${DB_PATH}`)
 // ==================== 中间件 ====================
 app.use(cors())
 app.use(express.json())
-
-// 确保 ID 唯一（防碰撞，需先 db.read()）
-const genUniqueId = () => {
-  const allIds = new Set([
-    ...db.data.projects.map(p => String(p.id)),
-    ...db.data.tasks.map(t => String(t.id)),
-    ...db.data.sprints.map(s => String(s.id)),
-    ...db.data.comments.map(c => String(c.id))
-  ])
-  let id
-  do { id = genId() } while (allIds.has(id))
-  return id
-}
 
 // ==================== 项目接口 ====================
 
@@ -440,13 +441,35 @@ app.put('/api/sprints/:id', async (req, res) => {
 app.delete('/api/sprints/:id', async (req, res) => {
   const id = req.params.id
   await db.read()
+  const sprint = db.data.sprints.find(s => s.id === id)
+  if (!sprint) return res.status(404).json({ success: false, error: 'Sprint not found' })
+
+  // 找出该 Sprint 下的任务
+  const affectedTasks = db.data.tasks.filter(t => t.sprint_id === id)
+  // 尝试将任务转移到同一项目的另一个最新 Sprint
+  const otherSprint = db.data.sprints
+    .filter(s => s.id !== id && s.project_id === sprint.project_id)
+    .sort((a, b) => new Date(b.end_date) - new Date(a.end_date))[0]
+
+  if (otherSprint) {
+    db.data.tasks.forEach(t => {
+      if (t.sprint_id === id) t.sprint_id = otherSprint.id
+    })
+  } else {
+    // 没有其他 Sprint，直接删除这些孤立任务
+    const affectedIds = new Set(affectedTasks.map(t => t.id))
+    db.data.tasks = db.data.tasks.filter(t => !affectedIds.has(t.id))
+    // 同时删除这些任务的评论
+    db.data.comments = db.data.comments.filter(c => !affectedIds.has(c.task_id))
+  }
+
   db.data.sprints = db.data.sprints.filter(s => s.id !== id)
-  // 该 Sprint 下的任务保留但清空 sprint_id（这些任务将不可见，因为必须选 Sprint）
-  db.data.tasks.forEach(t => {
-    if (t.sprint_id === id) t.sprint_id = null
-  })
   await db.write()
-  res.json({ success: true })
+  res.json({
+    success: true,
+    transferred_to: otherSprint ? otherSprint.id : null,
+    task_count: affectedTasks.length
+  })
 })
 
 // GET /api/sprints/:id/tasks - 获取某 Sprint 下所有任务

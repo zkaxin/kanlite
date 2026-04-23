@@ -143,9 +143,14 @@
                         <button class="comment-action-btn" @click="startEditComment(c)" title="编辑评论">
                           <i class="bi bi-pencil"></i>
                         </button>
-                        <button v-if="deletingCommentId === c.id" class="comment-action-btn confirm-del" @click="confirmDeleteComment(c.id)" title="确认删除">
-                          <i class="bi bi-check-lg"></i>
-                        </button>
+                        <template v-if="deletingCommentId === c.id">
+                          <button class="comment-action-btn confirm-del" @click="confirmDeleteComment(c.id)" title="确认删除">
+                            <i class="bi bi-check-lg"></i>
+                          </button>
+                          <button class="comment-action-btn cancel-del" @click="cancelDeleteComment" title="取消">
+                            <i class="bi bi-x-lg"></i>
+                          </button>
+                        </template>
                         <button v-else class="comment-action-btn" @click="requestDeleteComment(c.id)" title="删除评论">
                           <i class="bi bi-trash3"></i>
                         </button>
@@ -783,6 +788,16 @@ const formatComment = (text) => {
 .comment-action-btn.confirm-del:hover {
   background: rgba(239, 68, 68, 0.2);
   color: var(--priority-high);
+}
+
+.comment-action-btn.cancel-del {
+  color: #6b7280;
+  background: rgba(107, 114, 128, 0.1);
+}
+
+.comment-action-btn.cancel-del:hover {
+  background: rgba(107, 114, 128, 0.2);
+  color: #374151;
 }
 
 @keyframes pulse-del {

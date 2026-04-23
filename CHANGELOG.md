@@ -7,6 +7,24 @@
 
 ---
 
+## [0.8.0] - 2026-04-23
+
+### 修复
+- **[高] 新环境启动崩溃**：`genUniqueId` 函数由 `const` 声明改为在 `genId` 之后定义，消除数据迁移阶段 `ReferenceError` 风险
+- **[高] 删除 Sprint 后任务永久不可见**：删除 Sprint 时将该 Sprint 下的任务自动转移至同一项目的最新 Sprint；若无其他 Sprint 则同步删除关联任务和评论，不再产生孤立数据
+- **[中] 任务拖拽方向错误**：KanbanColumn.vue 中 SortableJS `direction` 从 `'horizontal'` 改为 `'vertical'`，修复移动端触摸拖拽判断错误
+- **[中] 评论删除确认态缺少取消操作**：TaskModal.vue 新增 ✗ 取消按钮并绑定 `cancelDeleteComment`，补充 `.cancel-del` 灰色样式
+
+### 优化
+- **删除列确认弹窗统一**：`handleDeleteColumn` 改用 `ConfirmModal` 组件，风格与其他删除操作一致，不再使用原生 `confirm()`
+- **无用变量清理**：移除 `createColumn` 函数中未使用的 `data` 解构赋值
+- **移除无用依赖**：从 `frontend/package.json` 中移除从未使用的 `@vueuse/core`（共 6 个包）
+
+### 新增
+- **自定义筛选下拉 `FilterSelect.vue`**：看板头部年份 / Sprint 筛选框改为新组件，胶囊形边框、图标前缀（📅 / ⚡）、选中圆点、展开箭头旋转动画、点击外部自动收起，替换原生 `<select>`
+
+---
+
 ## [0.7.0] - 2026-04-23
 
 ### 新增
