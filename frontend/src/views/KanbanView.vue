@@ -53,6 +53,8 @@
         @change-sprint="handleSprintChange"
         @create-sprint="handleCreateSprint"
         @columns-changed="refreshCurrentProject"
+        @delete-sprint="handleDeleteSprint"
+        @update-sprint-goal="handleUpdateSprintGoal"
       />
     </div>
 
@@ -379,8 +381,44 @@ const handleCreateSprint = async (sprintData) => {
     // 选中新创建的 Sprint
     await handleSprintChange(data.data.id)
     toast.value?.show('Sprint 创建成功', 'success')
-  } catch {
+  } catch (err) {
+    if (err.response?.status === 409 && err.response?.data?.duplicate) {
+      // 重复创建，提示用户
+      toast.value?.show('该 Sprint 已创建，请勿重复创建', 'warning')
+      // 通知 KanbanBoard 重新打开弹窗
+      return { duplicate: true }
+    }
     toast.value?.show('Sprint 创建失败', 'error')
+  }
+}
+
+// 删除 Sprint
+const handleDeleteSprint = async ({ id: sprintId, name }) => {
+  try {
+    await sprintApi.delete(sprintId)
+    toast.value?.show(`「${name}」已删除`, 'info')
+    // 重新加载 Sprint 列表（会自动选中最新一个）
+    await loadSprints(currentProjectId.value)
+    // 加载当前选中 Sprint 的任务
+    if (selectedSprintId.value) {
+      await loadTasksBySprint(selectedSprintId.value)
+    }
+  } catch {
+    toast.value?.show('删除 Sprint 失败', 'error')
+  }
+}
+
+// 更新 Sprint 目标（即时保存）
+const handleUpdateSprintGoal = async ({ id, goal }) => {
+  try {
+    await sprintApi.update(id, { goal })
+    // 本地更新 allSprints 中该 Sprint 的 goal
+    const idx = allSprints.value.findIndex(s => s.id === id)
+    if (idx !== -1) {
+      allSprints.value[idx] = { ...allSprints.value[idx], goal }
+    }
+  } catch {
+    toast.value?.show('目标保存失败', 'error')
   }
 }
 

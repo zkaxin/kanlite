@@ -26,6 +26,14 @@
           >
             <span class="item-dot" v-if="opt.value === modelValue"></span>
             <span class="item-text">{{ opt.label }}</span>
+            <button
+              v-if="deletable"
+              class="item-delete-btn"
+              title="删除"
+              @click.stop.prevent="$emit('delete-item', opt)"
+            >
+              <i class="bi bi-x-lg"></i>
+            </button>
           </li>
         </ul>
       </div>
@@ -39,10 +47,11 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 const props = defineProps({
   modelValue: { type: [String, Number], default: null },
   options: { type: Array, default: () => [] }, // [{ value, label }]
-  prefixIcon: { type: String, default: '' }
+  prefixIcon: { type: String, default: '' },
+  deletable: { type: Boolean, default: false } // 是否在每项右侧显示删除按钮
 })
 
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'delete-item'])
 
 const isOpen = ref(false)
 const wrapRef = ref(null)
@@ -176,6 +185,30 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onClickOutside))
   color: var(--accent);
   font-weight: 600;
   background: var(--accent-softer);
+}
+
+/* 删除按钮（每项右侧 x） */
+.item-delete-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s;
+}
+
+.item-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--priority-high);
 }
 
 .item-dot {

@@ -18,9 +18,22 @@
         <span v-else class="col-label" @click="startEdit">{{ column.label }}</span>
         <span class="col-badge">{{ tasks.length }}</span>
       </div>
-      <button class="col-menu-btn" @click="$emit('delete-column', column.status)" title="删除此列">
-        <i class="bi bi-three-dots"></i>
-      </button>
+      <div class="col-menu-wrap" ref="menuRef">
+        <button class="col-menu-btn" @click.stop="toggleMenu" title="更多操作">
+          <i class="bi bi-three-dots"></i>
+        </button>
+        <Transition name="col-menu">
+          <div v-if="menuOpen" class="col-dropdown">
+            <button
+              class="col-dropdown-item danger"
+              @click.stop="handleDelete"
+            >
+              <i class="bi bi-trash3"></i>
+              删除此列
+            </button>
+          </div>
+        </Transition>
+      </div>
     </div>
 
     <!-- 任务卡片列表（可拖拽） -->
@@ -86,10 +99,12 @@ const emit = defineEmits(['edit', 'delete', 'add', 'reorder', 'rename-column', '
 const listEl = ref(null)
 const titleInput = ref(null)
 const addInput = ref(null)
+const menuRef = ref(null)
 const editingTitle = ref(false)
 const editLabel = ref('')
 const isAdding = ref(false)
 const newTitle = ref('')
+const menuOpen = ref(false)
 let sortable = null
 
 // 列标题编辑
@@ -113,6 +128,29 @@ const saveTitle = () => {
 const cancelEdit = () => {
   editingTitle.value = false
 }
+
+// 列菜单
+const toggleMenu = () => {
+  menuOpen.value = !menuOpen.value
+}
+
+const closeMenu = () => {
+  menuOpen.value = false
+}
+
+const handleDelete = () => {
+  closeMenu()
+  emit('delete-column', props.column.status)
+}
+
+// 点击外部关闭菜单
+onMounted(() => {
+  document.addEventListener('click', (e) => {
+    if (menuRef.value && !menuRef.value.contains(e.target)) {
+      closeMenu()
+    }
+  })
+})
 
 // 行内添加任务
 const startAdd = () => {
@@ -334,6 +372,71 @@ onBeforeUnmount(() => {
 .col-menu-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* 列菜单下拉 */
+.col-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.col-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 140px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  z-index: 300;
+  overflow: hidden;
+  padding: 4px;
+}
+
+.col-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.col-dropdown-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.col-dropdown-item.danger:hover {
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--priority-high);
+}
+
+.col-dropdown-item i {
+  font-size: 14px;
+}
+
+/* 菜单动画 */
+.col-menu-enter-active,
+.col-menu-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  transform-origin: top right;
+}
+
+.col-menu-enter-from,
+.col-menu-leave-to {
+  opacity: 0;
+  transform: scaleY(0.9) translateY(-4px);
 }
 
 .task-list {

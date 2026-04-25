@@ -20,10 +20,38 @@
             :model-value="selectedSprintId"
             :options="yearSprints.map(s => ({ value: s.id, label: s.name }))"
             prefix-icon="bi bi-lightning"
+            deletable
             @update:model-value="$emit('change-sprint', $event)"
+            @delete-item="handleDeleteSprint"
           />
-          <!-- Sprint 目标 -->
-          <span v-if="currentSprintGoal" class="sprint-goal">{{ currentSprintGoal }}</span>
+          <!-- Sprint 目标（可点击编辑） -->
+          <span
+            v-if="!editingGoal"
+            class="sprint-goal"
+            :class="{ 'is-empty': !currentSprintGoal }"
+            :title="currentSprintGoal ? '点击编辑目标' : '点击添加Sprint目标'"
+            @click="startEditGoal"
+          >{{ currentSprintGoal || '点击添加Sprint目标' }}</span>
+          <input
+            v-else
+            ref="goalInputRef"
+            v-model="editingGoalText"
+            class="sprint-goal-input"
+            placeholder="输入 Sprint 目标..."
+            :style="{ width: goalInputWidth + 'px' }"
+            @input="resizeGoalInput"
+            @blur="saveGoal"
+            @keydown.enter="saveGoal"
+            @keydown.escape="cancelEditGoal"
+          />
+          <button
+            v-if="!editingGoal"
+            class="btn-edit-goal"
+            title="编辑目标"
+            @click="startEditGoal"
+          >
+            <i class="bi bi-pencil"></i>
+          </button>
         </div>
       </div>
       <button class="btn-add-sprint" @click="showSprintModal = true">
@@ -211,7 +239,8 @@ const props = defineProps({
 
 const emit = defineEmits([
   'add-task', 'edit-task', 'delete-task', 'reorder', 'task-created',
-  'change-year', 'change-sprint', 'create-sprint', 'columns-changed'
+  'change-year', 'change-sprint', 'create-sprint', 'delete-sprint', 'columns-changed',
+  'update-sprint-goal'
 ])
 
 // 通用确认弹窗状态
@@ -416,6 +445,50 @@ watch(showSprintModal, async (val) => {
   }
 })
 
+// ==================== Sprint 目标即时编辑 ====================
+const editingGoal = ref(false)
+const editingGoalText = ref('')
+const goalInputRef = ref(null)
+const goalInputWidth = ref(300) // 默认宽度
+const GOAL_INPUT_MIN_W = 300
+const GOAL_INPUT_MAX_W = 600
+
+// 基于 input 自身的 scrollWidth 测量内容实际渲染宽度，动态调整
+const resizeGoalInput = () => {
+  const el = goalInputRef.value
+  if (!el) return
+  // scrollWidth 反映内容的真实渲染宽度（含文字 + padding）
+  const contentW = el.scrollWidth
+  let w = Math.max(GOAL_INPUT_MIN_W, contentW)
+  if (w > GOAL_INPUT_MAX_W) w = GOAL_INPUT_MAX_W
+  goalInputWidth.value = w
+}
+
+const startEditGoal = () => {
+  const s = props.sprints.find(sp => sp.id === props.selectedSprintId)
+  editingGoalText.value = s?.goal?.trim() || ''
+  // 先设为默认宽度，下一帧测量后修正
+  goalInputWidth.value = GOAL_INPUT_MIN_W
+  editingGoal.value = true
+  nextTick(() => {
+    goalInputRef.value?.focus()
+    // 渲染后根据实际内容重新计算宽度
+    resizeGoalInput()
+  })
+}
+
+const saveGoal = async () => {
+  if (!editingGoal.value) return
+  const newText = editingGoalText.value.trim()
+  // 调用 sprintApi 更新 goal（通过 emit 到父组件）
+  emit('update-sprint-goal', { id: props.selectedSprintId, goal: newText })
+  editingGoal.value = false
+}
+
+const cancelEditGoal = () => {
+  editingGoal.value = false
+}
+
 const createSprint = () => {
   if (!sprintForm.value.end_date) return
   emit('create-sprint', { ...sprintForm.value })
@@ -460,8 +533,10 @@ const handleRenameColumn = async ({ status, label }) => {
 
 // 删除列
 const handleDeleteColumn = (status) => {
+  const col = props.project.columns.find(c => c.status === status)
+  const label = col?.label || '此'
   confirmModal.title = '删除列'
-  confirmModal.message = '确定删除此列？列中的任务将移到第一列，操作不可撤销。'
+  confirmModal.message = `确定删除「${label}」列？该列中的所有卡片将一并删除，操作不可撤销。`
   confirmModal.confirmText = '删除'
   confirmModal.onConfirm = async () => {
     confirmModal.visible = false
@@ -469,6 +544,22 @@ const handleDeleteColumn = (status) => {
       await columnApi.delete(props.project.id, status)
       emit('columns-changed')
     } catch { /* 静默失败 */ }
+  }
+  confirmModal.visible = true
+}
+
+// 删除 Sprint
+const handleDeleteSprint = (sprintOpt) => {
+  const sprintName = sprintOpt.label || '该'
+  const sprintId = sprintOpt.value
+  // 查该 Sprint 下的任务数
+  const taskCount = props.tasks.filter(t => t.sprint_id === sprintId).length
+  confirmModal.title = '删除 Sprint'
+  confirmModal.message = `确定删除「${sprintName}」？该迭代下的 ${taskCount} 张卡片将全部删除，操作不可撤销。`
+  confirmModal.confirmText = '删除'
+  confirmModal.onConfirm = async () => {
+    confirmModal.visible = false
+    emit('delete-sprint', { id: sprintId, name: sprintName })
   }
   confirmModal.visible = true
 }
@@ -548,13 +639,74 @@ watch(() => props.project?.columns, () => {
   gap: 4px;
   font-size: 12px;
   color: var(--text-muted);
-  max-width: 200px;
+  max-width: 600px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 4px 10px 4px 10px;
   border-left: 2px solid var(--border-color);
   margin-left: 2px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+/* 空目标态：保持 300px 热区 */
+.sprint-goal.is-empty {
+  min-width: 300px;
+  font-style: italic;
+  color: var(--text-tertiary);
+}
+
+.sprint-goal:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  border-left-color: var(--accent);
+}
+
+.sprint-goal-input {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 1.5px solid var(--accent);
+  border-radius: 6px;
+  outline: none;
+  min-width: 300px;
+  max-width: 600px;
+  margin-left: 2px;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: #fff;
+  box-shadow: 0 0 0 2px var(--accent-soft, #f0edff);
+}
+
+.sprint-goal-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.btn-edit-goal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.15s;
+  flex-shrink: 0;
+  opacity: 0;
+}
+
+/* 悬浮在目标热区上时显示编辑按钮 */
+.sprint-goal:hover ~ .btn-edit-goal,
+.btn-edit-goal:hover {
+  opacity: 1 !important;
+  color: var(--accent);
+  background: var(--accent-soft, #f0edff);
 }
 
 .btn-add-sprint {

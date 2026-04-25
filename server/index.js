@@ -390,7 +390,7 @@ app.put('/api/projects/:id/columns/:colId', (req, res) => {
   res.json({ success: true, data: col })
 })
 
-// DELETE /api/projects/:id/columns/:colId - 删除列
+// DELETE /api/projects/:id/columns/:colId - 删除列（级联删除该列下所有任务及评论）
 app.delete('/api/projects/:id/columns/:colId', (req, res) => {
   const { id: projectId, colId } = req.params
   const proj = getProjectById.get(projectId)
@@ -399,15 +399,11 @@ app.delete('/api/projects/:id/columns/:colId', (req, res) => {
   let columns = JSON.parse(proj.columns || '[]')
   columns = columns.filter(c => c.id !== colId)
 
-  // 该列下的任务移到最左侧的列
-  const firstCol = [...columns].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))[0]
-  if (firstCol) {
-    db.prepare("UPDATE tasks SET status = ? WHERE project_id = ? AND status = ?")
-      .run(firstCol.id, projectId, colId)
-  }
+  // 删除该列下所有任务（FK CASCADE 自动删除关联的 comments）
+  const delTasks = db.prepare('DELETE FROM tasks WHERE project_id = ? AND status = ?').run(projectId, colId)
 
   db.prepare('UPDATE projects SET columns = ? WHERE id = ?').run(JSON.stringify(columns), projectId)
-  res.json({ success: true })
+  res.json({ success: true, data: { deletedTasks: delTasks.changes } })
 })
 
 // PATCH /api/projects/:id/columns/reorder - 列排序
@@ -448,8 +444,22 @@ app.post('/api/sprints', (req, res) => {
     return res.status(400).json({ success: false, message: '项目ID和终止日期为必填' })
   }
 
-  const id = genUniqueId()
   const sprintName = name?.trim() || sprintNameFromEndDate(end_date)
+
+  // 去重检查：同项目下相同 end_date + 相同 name 的 Sprint 不允许重复创建
+  const existing = db.prepare(
+    'SELECT id FROM sprints WHERE project_id = ? AND end_date = ? AND name = ?'
+  ).get(project_id, end_date, sprintName)
+
+  if (existing) {
+    return res.status(409).json({
+      success: false,
+      message: '该 Sprint 已创建，请勿重复创建',
+      duplicate: true
+    })
+  }
+
+  const id = genUniqueId()
   const now = new Date().toISOString()
 
   db.prepare(
@@ -521,36 +531,27 @@ app.put('/api/sprints/:id', (req, res) => {
   res.json({ success: true, data: getSprintById.get(id) })
 })
 
-// DELETE /api/sprints/:id - 删除 Sprint
+// DELETE /api/sprints/:id - 删除 Sprint（级联删除该 Sprint 下所有任务及评论）
 app.delete('/api/sprints/:id', (req, res) => {
   const id = req.params.id
   const sprint = getSprintById.get(id)
   if (!sprint) return res.status(404).json({ success: false, error: 'Sprint not found' })
 
-  // 找出该 Sprint 下的任务数
-  const affectedTasks = db.prepare('SELECT id FROM tasks WHERE sprint_id = ?').all(id)
+  // 统计该 Sprint 下的任务数
+  const taskInfo = db.prepare('SELECT COUNT(*) as cnt FROM tasks WHERE sprint_id = ?').get(id)
+  const taskCount = taskInfo.cnt
 
-  // 尝试将任务转移到同一项目的另一个最新 Sprint
-  const otherSprint = db.prepare(
-    'SELECT id FROM sprints WHERE id != ? AND project_id = ? ORDER BY end_date DESC LIMIT 1'
-  ).get(id, sprint.project_id)
-
-  if (otherSprint) {
-    db.prepare('UPDATE tasks SET sprint_id = ? WHERE sprint_id = ?').run(otherSprint.id, id)
-  } else {
-    // 没有其他 Sprint，直接删除孤立任务（FK CASCADE 会同时删除评论）
-    const affectedIds = affectedTasks.map(t => t.id)
-    if (affectedIds.length > 0) {
-      const placeholders = affectedIds.map(() => '?').join(',')
-      db.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...affectedIds)
-    }
+  // 删除该 Sprint 下所有任务（FK CASCADE 自动删除关联的 comments）
+  if (taskCount > 0) {
+    db.prepare('DELETE FROM tasks WHERE sprint_id = ?').run(id)
   }
 
+  // 删除 Sprint 本身
   db.prepare('DELETE FROM sprints WHERE id = ?').run(id)
+
   res.json({
     success: true,
-    transferred_to: otherSprint ? otherSprint.id : null,
-    task_count: affectedTasks.length
+    data: { deletedTasks: taskCount }
   })
 })
 
