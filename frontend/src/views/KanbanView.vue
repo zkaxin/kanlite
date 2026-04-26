@@ -246,16 +246,31 @@ const openProjectModal = (proj) => {
   projectModal.visible = true
 }
 
-const handleProjectSubmit = async (name) => {
+const handleProjectSubmit = async (payload) => {
+  // 兼容新建（payload = { name, firstSprintEndDate }）和编辑（payload = { name }）
+  const name = typeof payload === 'string' ? payload : payload.name
+  const firstSprintEndDate = typeof payload === 'object' ? payload.firstSprintEndDate : null
   try {
     if (projectModal.project) {
+      // 编辑重命名
       const { data } = await projectApi.update(projectModal.project.id, name)
       const idx = projects.value.findIndex(p => p.id === projectModal.project.id)
       if (idx !== -1) projects.value[idx] = data.data
       toast.value?.show('项目已重命名', 'success')
     } else {
+      // 新建项目
       const { data } = await projectApi.create(name)
       projects.value.push(data.data)
+      // 自动创建首个 Sprint
+      if (firstSprintEndDate) {
+        await sprintApi.create({
+          project_id: data.data.id,
+          end_date: firstSprintEndDate,
+          goal: '',
+          name: '',
+          copy_incomplete: false
+        })
+      }
       await selectProject(data.data.id)
       toast.value?.show('项目创建成功 🎉', 'success')
     }
@@ -397,6 +412,8 @@ const handleDeleteSprint = async ({ id: sprintId, name }) => {
   try {
     await sprintApi.delete(sprintId)
     toast.value?.show(`「${name}」已删除`, 'info')
+    // 先清空选中状态，让 loadSprints 自动选中最新 Sprint
+    selectedSprintId.value = null
     // 重新加载 Sprint 列表（会自动选中最新一个）
     await loadSprints(currentProjectId.value)
     // 加载当前选中 Sprint 的任务

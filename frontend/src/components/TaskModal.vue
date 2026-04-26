@@ -12,7 +12,7 @@
               </button>
             </div>
 
-            <!-- 新建模式：只有标题 + 回车创建 -->
+            <!-- 新建模式：标题 + 计划完成时间 + 回车创建 -->
             <div v-if="!isEdit" class="modal-body">
               <div class="form-group title-group">
                 <input
@@ -24,6 +24,25 @@
                   @keydown.enter.prevent="createTask"
                 />
                 <span v-if="errors.title" class="err-msg">{{ errors.title }}</span>
+              </div>
+
+              <!-- 新建时也显示计划完成时间 -->
+              <div class="form-group">
+                <label>计划完成时间</label>
+                <div class="date-input-wrapper">
+                  <input
+                    :value="form.due_date"
+                    type="text"
+                    class="form-ctrl"
+                    readonly
+                    placeholder="请选择日期"
+                    @click="toggleDatePicker"
+                  />
+                  <i class="bi bi-calendar3 date-icon" @click="toggleDatePicker"></i>
+                  <div v-if="datePickerVisible" class="calendar-dropdown">
+                    <div ref="calendarEl" class="vcal-container"></div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -60,13 +79,24 @@
                 </div>
               </div>
 
-              <!-- 状态 + 优先级（change 即时保存） -->
+              <!-- 计划完成时间 + 优先级（change 即时保存） -->
               <div class="form-row">
                 <div class="form-group flex-1">
-                  <label>状态</label>
-                  <select v-model="form.status" class="form-ctrl" @change="saveField('status')">
-                    <option v-for="col in (columns.length ? columns : fallbackColumns)" :key="col.id" :value="col.id">{{ col.label }}</option>
-                  </select>
+                  <label>计划完成时间</label>
+                  <div class="date-input-wrapper">
+                    <input
+                      :value="form.due_date"
+                      type="text"
+                      class="form-ctrl date-field"
+                      readonly
+                      placeholder="请选择日期"
+                      @click="toggleDatePicker"
+                    />
+                    <i class="bi bi-calendar3 date-icon" @click="toggleDatePicker"></i>
+                    <div v-if="datePickerVisible" class="calendar-dropdown">
+                      <div ref="calendarEl" class="vcal-container"></div>
+                    </div>
+                  </div>
                 </div>
                 <div class="form-group flex-1">
                   <label>优先级</label>
@@ -183,7 +213,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, nextTick } from 'vue'
+import { ref, reactive, watch, nextTick, onBeforeUnmount } from 'vue'
+import { Calendar } from 'vanilla-calendar-pro'
+import 'vanilla-calendar-pro/styles/index.css'
+import 'vanilla-calendar-pro/styles/layout.css'
 import { taskApi, commentApi } from '../api'
 
 const props = defineProps({
@@ -197,34 +230,103 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'task-created', 'task-updated', 'comment-changed'])
 
-const fallbackColumns = [
-  { id: 'col_review', label: '需求池' },
-  { id: 'col_todo', label: '待办' },
-  { id: 'col_doing', label: '进行中' },
-  { id: 'col_verify', label: '待审核' },
-  { id: 'col_done', label: '已完成' }
-]
-
 const isEdit = ref(false)
 const titleInput = ref(null)
 const progressBarRef = ref(null)
 const commentInput = ref(null)
+const editCommentInput = ref(null)
+const calendarEl = ref(null)
 const commentText = ref('')
 const commentLoading = ref(false)
 const comments = ref([])
 const editingCommentId = ref(null)
 const editingCommentText = ref('')
-const editCommentInput = ref(null)
 const editLoading = ref(false)
 const deletingCommentId = ref(null)
 const savingField = ref(null) // 当前正在保存的字段名
+
+// 日期选择器
+const datePickerVisible = ref(false)
+let calendarInstance = null
+
+// 格式化日期为 YYYY-MM-DD
+const formatDate = (date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+const initCalendar = () => {
+  destroyCalendar()
+  if (!calendarEl.value) return
+  calendarInstance = new Calendar(calendarEl.value, {
+    locale: 'zh',
+    type: 'default',
+    disableDatesPast: true,
+    selectedTheme: 'light',
+    selectedDates: form.due_date ? [form.due_date] : [],
+    onClickDate(self) {
+      const date = self.context.selectedDates[0]
+      if (!date) return
+      form.due_date = formatDate(new Date(date))
+      datePickerVisible.value = false
+      destroyCalendar()
+      // 编辑模式下选择后自动保存
+      if (isEdit.value && props.task) {
+        saveField('due_date')
+      }
+    }
+  })
+  calendarInstance.init()
+}
+
+const destroyCalendar = () => {
+  if (calendarInstance) {
+    calendarInstance.destroy()
+    calendarInstance = null
+  }
+}
+
+const toggleDatePicker = async () => {
+  datePickerVisible.value = !datePickerVisible.value
+  if (datePickerVisible.value) {
+    await nextTick()
+    initCalendar()
+    // 智能定位：检查下方空间是否足够，不够则向上弹出
+    await nextTick()
+    const dropdown = document.querySelector('.task-modal .calendar-dropdown')
+    const wrapper = document.querySelector('.task-modal .date-input-wrapper')
+    if (dropdown && wrapper) {
+      const wrapperRect = wrapper.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - wrapperRect.bottom - 20 // 留 20px 边距
+      const calendarHeight = 320 // 日历大约高度
+      if (spaceBelow < calendarHeight) {
+        dropdown.classList.add('calendar-up')
+      } else {
+        dropdown.classList.remove('calendar-up')
+      }
+    }
+  } else {
+    destroyCalendar()
+  }
+}
+
+const closeDatePickerOutside = (e) => {
+  const wrapper = e.target.closest('.date-input-wrapper')
+  if (!wrapper) {
+    datePickerVisible.value = false
+    destroyCalendar()
+  }
+}
 
 const form = reactive({
   title: '',
   desc: '',
   status: 'todo',
   priority: 'medium',
-  progress: 0
+  progress: 0,
+  due_date: ''
 })
 
 const errors = reactive({ title: '' })
@@ -238,15 +340,19 @@ watch(() => props.visible, async (val) => {
       form.status = props.task.status
       form.priority = props.task.priority
       form.progress = props.task.progress ?? 0
+      form.due_date = props.task.due_date || ''
     } else {
       form.title = ''
       form.desc = ''
       form.status = props.defaultStatus || 'todo'
       form.priority = 'medium'
       form.progress = 0
+      form.due_date = ''
     }
     errors.title = ''
     savingField.value = null
+    datePickerVisible.value = false
+    destroyCalendar()
     commentText.value = ''
     comments.value = []
     editingCommentId.value = null
@@ -257,7 +363,16 @@ watch(() => props.visible, async (val) => {
     }
     await nextTick()
     titleInput.value?.focus()
+    document.addEventListener('click', closeDatePickerOutside)
+  } else {
+    destroyCalendar()
+    document.removeEventListener('click', closeDatePickerOutside)
   }
+})
+
+onBeforeUnmount(() => {
+  destroyCalendar()
+  document.removeEventListener('click', closeDatePickerOutside)
 })
 
 const handleClose = () => {
@@ -278,6 +393,7 @@ const createTask = async () => {
       status: form.status,
       priority: form.priority,
       progress: 0,
+      due_date: form.due_date || '',
       project_id: props.projectId,
       sprint_id: props.sprintId
     }
@@ -315,12 +431,12 @@ const saveField = async (field) => {
       desc: form.desc.trim(),
       status: form.status,
       priority: form.priority,
-      progress: form.progress
+      progress: form.progress,
+      due_date: form.due_date || ''
     }
     const { data } = await taskApi.update(props.task.id, payload)
     emit('task-updated', data.data)
   } catch { /* 静默失败 */ } finally {
-    // 短暂延迟清除 saving 状态，让用户看到反馈
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => { savingField.value = null }, 600)
   }
@@ -490,7 +606,7 @@ const formatComment = (text) => {
   width: 576px;
   max-width: 95vw;
   box-shadow: var(--shadow-lg);
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--border-color);
 }
 
@@ -530,6 +646,7 @@ const formatComment = (text) => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow: visible;
 }
 
 .form-group {
@@ -620,6 +737,93 @@ const formatComment = (text) => {
 
 .form-ctrl::placeholder {
   color: var(--text-muted);
+}
+
+/* ---- 日期选择器 ---- */
+.date-input-wrapper {
+  position: relative;
+}
+
+.date-input-wrapper .form-ctrl,
+.date-field {
+  width: 100%;
+  padding-right: 36px;
+  cursor: pointer;
+  background: var(--bg-input);
+  box-sizing: border-box;
+}
+
+.date-icon {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  font-size: 16px;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.calendar-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1000;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+  padding: 8px;
+  animation: calendarFadeIn 0.2s ease;
+}
+
+/* 日历空间不够时向上弹出 */
+.calendar-dropdown.calendar-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+  animation-name: calendarFadeInUp;
+}
+
+@keyframes calendarFadeIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes calendarFadeInUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Vanilla Calendar 样式定制 */
+.vcal-container :deep(.vc) {
+  --vc-font-family: inherit;
+  width: 290px;
+}
+
+.vcal-container :deep(.vc-header) {
+  padding: 4px 2px 8px;
+}
+
+.vcal-container :deep(.vc-header__content) {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.vcal-container :deep(.vc-day) {
+  border-radius: 8px;
+  font-size: 13px;
+  transition: all 0.15s;
+}
+
+.vcal-container :deep(.vc-day:hover) {
+  background: var(--accent-soft, #f0edff);
+}
+
+.vcal-container :deep(.vc-day--selected) {
+  background: var(--accent-gradient, linear-gradient(135deg, #6239F6, #297AF2));
+  color: #fff;
+  font-weight: 600;
 }
 
 .form-row {

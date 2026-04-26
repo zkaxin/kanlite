@@ -38,9 +38,15 @@
     <!-- 底部时间 -->
     <div class="card-time-row">
       <span class="card-time"><i class="bi bi-calendar3"></i> {{ formatDate(task.created_at) }}</span>
-      <span v-if="task.completed_at && (task.progress ?? 0) >= 100" class="completed-time-inline">
-        <i class="bi bi-check-circle"></i> {{ formatCompletedTime(task.completed_at) }}
-      </span>
+      <div class="time-right">
+        <span v-if="task.due_date" class="due-date" :class="{ 'due-overdue': isOverdue(task.due_date) }">
+          <i :class="isOverdue(task.due_date) ? 'bi bi-exclamation-triangle-fill' : 'bi bi-calendar-check'"></i>
+          {{ formatDueDate(task.due_date) }}
+        </span>
+        <span v-if="task.completed_at && (task.progress ?? 0) >= 100" class="completed-time-inline">
+          <i class="bi bi-check-circle"></i> {{ formatCompletedTime(task.completed_at) }}
+        </span>
+      </div>
     </div>
 
     <!-- 操作按钮 -->
@@ -86,6 +92,21 @@ const formatCompletedTime = (iso) => {
   const d = new Date(iso)
   const pad = n => String(n).padStart(2, '0')
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const formatDueDate = (dateStr) => {
+  if (!dateStr) return ''
+  const d = new Date(dateStr)
+  const pad = n => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}/${d.getDate()}`
+}
+
+const isOverdue = (dateStr) => {
+  if (!dateStr || !dateStr.trim()) return false
+  const due = new Date(dateStr)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return due < today
 }
 </script>
 
@@ -258,6 +279,12 @@ const formatCompletedTime = (iso) => {
   justify-content: space-between;
 }
 
+.time-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .card-time {
   font-size: 10.5px;
   color: var(--text-muted);
@@ -272,6 +299,23 @@ const formatCompletedTime = (iso) => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+.due-date {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.due-date i {
+  font-size: 11px;
+}
+
+.due-overdue {
+  color: var(--priority-high);
+  font-weight: 600;
 }
 
 .task-card-actions {

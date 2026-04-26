@@ -52,6 +52,7 @@ db.exec(`
     priority      TEXT DEFAULT 'medium',
     progress      INTEGER DEFAULT 0,
     completed_at  TEXT,
+    due_date      TEXT,
     sort_order    INTEGER DEFAULT 0,
     created_at    TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -191,6 +192,22 @@ function migrateFromJson() {
 
 // 执行迁移
 migrateFromJson()
+
+// ==================== Schema 迁移（新增字段自动补齐）====================
+function migrateSchema() {
+  // 检查 tasks 表是否有 due_date 列，没有则添加
+  try {
+    const cols = db.prepare("PRAGMA table_info(tasks)").all()
+    const hasDueDate = cols.some(c => c.name === 'due_date')
+    if (!hasDueDate) {
+      db.exec('ALTER TABLE tasks ADD COLUMN due_date TEXT')
+      console.log('✅ Schema 迁移: 已为 tasks 表添加 due_date 列')
+    }
+  } catch (err) {
+    console.error('❌ Schema 迁移失败:', err.message)
+  }
+}
+migrateSchema()
 
 // 如果是全新安装且没有任何数据，创建默认项目
 const projectCount = db.prepare('SELECT COUNT(*) as cnt FROM projects').get().cnt
@@ -446,10 +463,10 @@ app.post('/api/sprints', (req, res) => {
 
   const sprintName = name?.trim() || sprintNameFromEndDate(end_date)
 
-  // 去重检查：同项目下相同 end_date + 相同 name 的 Sprint 不允许重复创建
+  // 去重检查：同项目下相同 end_date 的 Sprint 不允许重复创建
   const existing = db.prepare(
-    'SELECT id FROM sprints WHERE project_id = ? AND end_date = ? AND name = ?'
-  ).get(project_id, end_date, sprintName)
+    'SELECT id FROM sprints WHERE project_id = ? AND end_date = ?'
+  ).get(project_id, end_date)
 
   if (existing) {
     return res.status(409).json({
@@ -577,7 +594,7 @@ app.get('/api/projects/:id/tasks', (req, res) => {
 
 // POST /api/tasks - 新建任务
 app.post('/api/tasks', (req, res) => {
-  const { project_id, title, desc, status, priority, progress, sprint_id } = req.body
+  const { project_id, title, desc, status, priority, progress, sprint_id, due_date } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
   }
@@ -602,6 +619,7 @@ app.post('/api/tasks', (req, res) => {
     priority: priority || 'medium',
     progress: taskProgress,
     completed_at: taskProgress >= 100 ? now : null,
+    due_date: due_date || null,
     sort_order: maxOrderResult.mo + 1,
     created_at: now
   }
@@ -617,7 +635,7 @@ app.post('/api/tasks', (req, res) => {
 // PUT /api/tasks/:id - 编辑任务
 app.put('/api/tasks/:id', (req, res) => {
   const id = req.params.id
-  const { title, desc, status, priority, progress } = req.body
+  const { title, desc, status, priority, progress, due_date } = req.body
   if (!title?.trim()) {
     return res.status(400).json({ success: false, message: '任务标题不能为空' })
   }
@@ -645,6 +663,12 @@ app.put('/api/tasks/:id', (req, res) => {
       updates.push('completed_at = ?')
       params.push(null)
     }
+  }
+
+  // 处理计划完成时间
+  if (due_date !== undefined) {
+    updates.push('due_date = ?')
+    params.push(due_date || null)
   }
 
   params.push(id)
