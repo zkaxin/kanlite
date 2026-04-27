@@ -1,0 +1,191 @@
+import { defineStore } from 'pinia'
+import http from '../api/index.js'
+import { authHttp } from '../api/index.js'
+
+// 随机头像颜色池（基于用户 email 稳定生成）
+const AVATAR_COLORS = [
+  ['#6239F6', '#297AF2'], // 紫→蓝
+  ['#E85D75', '#F0A500'], // 红→金
+  ['#00B8D4', '#00E676'], // 青→绿
+  ['#FF6B6B', '#FF8E53'], // 橙红→橙
+  ['#9C27B0', '#673AB7'], // 紫罗兰→深紫
+  ['#2196F3', '#00BCD4'], // 蓝→青
+  ['#4CAF50', '#8BC34A'], // 绿→浅绿
+  ['#FF5722', '#FFC107'], // 深橙→琥珀
+  ['#607D8B', '#90A4AE'], // 蓝灰→灰蓝
+  ['#E91E63', '#F06292']  // 粉→浅粉
+]
+
+// 昵称前缀库
+const ADJECTIVES = ['快乐', '聪明', '勤奋', '勇敢', '温柔', '活泼', '冷静', '热情', '专注', '乐观',
+  '神秘', '自由', '梦幻', '星光', '月光', '清风', '晨曦', '晚霞', '彩虹', '极光']
+const NOUNS = ['行者', '探索者', '梦想家', '创造者', '冒险家', '思考者', '观察者', '实践者',
+  '设计师', '工程师', '艺术家', '领航员', '守护者', '开拓者', '追梦人']
+
+/**
+ * 根据字符串生成稳定随机数
+ */
+function stableHash(str) {
+  let hash = 0
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i)
+    hash = ((hash << 5) - hash) + char
+    hash |= 0
+  }
+  return Math.abs(hash)
+}
+
+/**
+ * 根据邮箱获取稳定的头像颜色对
+ */
+function getAvatarColors(email) {
+  return AVATAR_COLORS[stableHash(email) % AVATAR_COLORS.length]
+}
+
+/**
+ * 根据邮箱生成稳定的随机昵称
+ */
+function generateNickname(email) {
+  const h = stableHash(email)
+  const adj = ADJECTIVES[h % ADJECTIVES.length]
+  const noun = NOUNS[(h >> 4) % NOUNS.length]
+  return `${adj}${noun}`
+}
+
+export const useAuthStore = defineStore('auth', {
+  state: () => ({
+    token: null,       // access_token（内存，页面刷新丢失）
+    user: null,         // 当前用户信息 { id, email, display_name }
+    initialized: false   // 是否已尝试从 /auth/me 恢复会话
+  }),
+
+  getters: {
+    isLoggedIn: (state) => !!state.token && !!state.user,
+    /**
+     * 头像颜色（基于邮箱稳定生成）
+     */
+    avatarColors: (state) => state.email ? getAvatarColors(state.user?.email || '') : AVATAR_COLORS[0],
+    /**
+     * 显示昵称（优先用 display_name，否则生成随机昵称）
+     */
+    displayName: (state) => {
+      if (state.user?.display_name && !state.user.display_name.match(/^\d+$/)) {
+        return state.user.display_name
+      }
+      if (state.user?.email) {
+        return generateNickname(state.user.email)
+      }
+      return '用户'
+    },
+    /**
+     * 头像首字母
+     */
+    avatarLetter: (state) => {
+      const name = state.user?.display_name || ''
+      if (name && !name.match(/^\d+$/)) {
+        return name.charAt(0).toUpperCase()
+      }
+      if (state.user?.email) {
+        return state.user.email.charAt(0).toUpperCase()
+      }
+      return '?'
+    }
+  },
+
+  actions: {
+    /**
+     * 设置登录状态
+     */
+    setAuth(token, user) {
+      this.token = token
+      this.user = user
+      // 如果 display_name 是纯数字（邮箱前缀），补充昵称信息
+      try { sessionStorage.setItem('kanlite_token', token) } catch {}
+      try { sessionStorage.setItem('kanlite_user', JSON.stringify(user)) } catch{}
+    },
+
+    /**
+     * 清除登录状态
+     */
+    clearAuth() {
+      this.token = null
+      this.user = null
+      try { sessionStorage.removeItem('kanlite_token') } catch {}
+      try { sessionStorage.removeItem('kanlite_user') } catch {}
+    },
+
+    /**
+     * 尝试恢复会话（页面刷新时调用）
+     */
+    async restoreSession() {
+      if (this.initialized) return
+      this.initialized = true
+
+      try {
+        const response = await authHttp.post('/auth/refresh')
+        const payload = response.data
+        if (payload.success && payload.data) {
+          this.setAuth(payload.data.access_token, payload.data.user)
+        }
+        return !!payload.success
+      } catch {
+        this.clearAuth()
+        return false
+      }
+    },
+
+    /**
+     * 刷新 access_token
+     */
+    async refresh() {
+      try {
+        const response = await authHttp.post('/auth/refresh')
+        const payload = response.data
+        if (payload.success && payload.data) {
+          this.setAuth(payload.data.access_token, payload.data.user)
+        }
+      } catch {
+        this.clearAuth()
+        throw new Error('登录已过期')
+      }
+    },
+
+    /**
+     * 注销
+     */
+    async logout() {
+      try {
+        await authHttp.post('/auth/logout')
+      } finally {
+        this.clearAuth()
+      }
+    },
+
+    /**
+     * 邮箱注册 — 发送验证码
+     */
+    async sendRegisterCode(email, password) {
+      return authHttp.post('/auth/register', { email, password })
+    },
+
+    /**
+     * 验证邮箱验证码并完成注册
+     */
+    async verifyEmail(email, password, code) {
+      const response = await authHttp.post('/auth/verify-email', { email, password, code })
+      const payload = response.data
+      this.setAuth(payload.data.access_token, payload.data.user)
+      return payload.data
+    },
+
+    /**
+     * 密码登录
+     */
+    async login(email, password) {
+      const response = await authHttp.post('/auth/login', { email, password })
+      const payload = response.data
+      this.setAuth(payload.data.access_token, payload.data.user)
+      return payload.data
+    }
+  }
+})

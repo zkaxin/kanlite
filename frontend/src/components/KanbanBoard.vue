@@ -58,6 +58,40 @@
         <i class="bi bi-plus-lg"></i>
         新建Sprint
       </button>
+
+      <!-- 用户头像 + 下拉菜单 -->
+      <div class="user-avatar-wrapper" ref="userMenuRef">
+        <div
+          class="user-avatar"
+          :style="{ background: `linear-gradient(135deg, ${avatarColors[0]}, ${avatarColors[1]})` }"
+          @click.stop="toggleUserMenu"
+          :title="displayName"
+        >
+          {{ avatarLetter }}
+        </div>
+        <!-- 下拉菜单 -->
+        <Transition name="dropdown">
+          <div v-if="showUserMenu" class="user-menu">
+            <div class="user-menu-header">
+              <div
+                class="user-menu-avatar"
+                :style="{ background: `linear-gradient(135deg, ${avatarColors[0]}, ${avatarColors[1]})` }"
+              >
+                {{ avatarLetter }}
+              </div>
+              <div class="user-menu-info">
+                <span class="user-menu-name">{{ displayName }}</span>
+                <span class="user-menu-email">{{ userEmail }}</span>
+              </div>
+            </div>
+            <div class="user-menu-divider"></div>
+            <button class="user-menu-item logout" @click="handleLogout">
+              <i class="bi bi-box-arrow-right"></i>
+              退出登录
+            </button>
+          </div>
+        </Transition>
+      </div>
     </div>
 
     <!-- 看板列区域 -->
@@ -219,8 +253,38 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, reactive } from 'vue'
+import { useRouter } from 'vue-router'
 import Sortable from 'sortablejs'
 import KanbanColumn from './KanbanColumn.vue'
+import { useAuthStore } from '../stores/auth.js'
+
+const router = useRouter()
+const auth = useAuthStore()
+
+// ==================== 用户头像 ====================
+const avatarColors = computed(() => auth.avatarColors)
+const avatarLetter = computed(() => auth.avatarLetter)
+const displayName = computed(() => auth.displayName)
+const userEmail = computed(() => auth.user?.email || '')
+
+const showUserMenu = ref(false)
+const userMenuRef = ref(null)
+
+const toggleUserMenu = () => {
+  showUserMenu.value = !showUserMenu.value
+}
+
+const handleClickOutside = (e) => {
+  if (userMenuRef.value && !userMenuRef.value.contains(e.target)) {
+    showUserMenu.value = false
+  }
+}
+
+const handleLogout = async () => {
+  showUserMenu.value = false
+  await auth.logout()
+  router.push('/login')
+}
 import ConfirmModal from './ConfirmModal.vue'
 import FilterSelect from './FilterSelect.vue'
 import { columnApi } from '../api'
@@ -305,6 +369,7 @@ let columnSortable = null
 onMounted(() => {
   loadColumns()
   document.addEventListener('click', closeDatePicker)
+  document.addEventListener('click', handleClickOutside)
 })
 
 // 列级拖拽排序
@@ -348,6 +413,7 @@ const initColumnSortable = () => {
 onBeforeUnmount(() => {
   columnSortable?.destroy()
   document.removeEventListener('click', closeDatePicker)
+  document.removeEventListener('click', handleClickOutside)
   destroyCalendar()
 })
 
@@ -730,6 +796,133 @@ watch(() => props.project?.columns, () => {
   background: var(--accent-gradient-hover);
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(98, 57, 246, 0.35);
+}
+
+/* ==================== 用户头像 ==================== */
+.user-avatar-wrapper {
+  position: relative;
+  margin-left: 12px;
+  flex-shrink: 0;
+}
+
+.user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.15s;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  user-select: none;
+}
+
+.user-avatar:hover {
+  transform: scale(1.08);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+}
+
+.user-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.06);
+  z-index: 1000;
+  overflow: hidden;
+}
+
+.user-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.user-menu-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.user-menu-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.user-menu-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-menu-email {
+  font-size: 11px;
+  color: #999;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-menu-divider {
+  height: 1px;
+  background: #f0f0f0;
+  margin: 0 12px;
+}
+
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background: none;
+  font-size: 13px;
+  color: #555;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.user-menu-item:hover {
+  background: #f8f8f8;
+}
+
+.user-menu-item.logout {
+  color: #e74c3c;
+}
+
+.user-menu-item.logout:hover {
+  background: #fef2f2;
+}
+
+/* 下拉菜单动画 */
+.dropdown-enter-active,
+.dropdown-leave-active {
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.dropdown-enter-from,
+.dropdown-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.95);
 }
 
 .columns-wrapper {

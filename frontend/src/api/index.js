@@ -2,8 +2,76 @@ import axios from 'axios'
 
 const http = axios.create({
   baseURL: '/api',
-  timeout: 10000
+  timeout: 10000,
+  withCredentials: true
 })
+
+// 认证接口（不走 /api 前缀，直接访问根路径）
+export const authHttp = axios.create({
+  baseURL: '',
+  timeout: 10000,
+  withCredentials: true  // 携带 cookie（refresh_token）
+})
+
+// 请求拦截器：自动携带 Bearer token
+http.interceptors.request.use(cfg => {
+  const token = getTokenFromStore()
+  if (token) {
+    cfg.headers.Authorization = `Bearer ${token}`
+  }
+  return cfg
+})
+
+// 响应拦截器：401 自动 refresh
+http.interceptors.response.use(
+  res => res,
+  async err => {
+    const originalRequest = err.config
+    // 避免死循环
+    if (err.response?.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true
+
+      try {
+        const authStore = await getAuthStore()
+        await authStore.refresh()
+        // 重试原请求
+        originalRequest.headers.Authorization = `Bearer ${authStore.token}`
+        return http(originalRequest)
+      } catch (refreshErr) {
+        // 刷新失败，跳转登录页
+        const authStore = await getAuthStore()
+        authStore.clearAuth()
+        if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+          window.location.href = '/login'
+        }
+        return Promise.reject(refreshErr)
+      }
+    }
+
+    return Promise.reject(err)
+  }
+)
+
+// 延迟获取 auth store，打破循环依赖（api ↔ stores/auth）
+let _authStore = null
+async function getAuthStore() {
+  if (!_authStore) {
+    const { useAuthStore } = await import('../stores/auth.js')
+    _authStore = useAuthStore()
+  }
+  return _authStore
+}
+
+// 从 sessionStorage 同步读取 token（避免循环依赖）
+function getTokenFromStore() {
+  try {
+    return sessionStorage.getItem('kanlite_token')
+  } catch {
+    return null
+  }
+}
+
+// ==================== API 接口封装（保持原有接口名不变）====================
 
 // 项目接口
 export const projectApi = {

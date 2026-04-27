@@ -7,7 +7,75 @@
 
 ---
 
-## [1.0.0] - 2026-04-25
+## [0.12.0] - 2026-04-27
+
+### 重大变更
+
+- **用户体系与数据隔离**：新增完整的用户注册/登录/JWT 鉴权体系，所有项目、任务、Sprint、评论按用户隔离，不同用户数据完全不可见
+
+### 新增
+
+- **用户注册**：邮箱 + 密码注册，6 位数字验证码邮箱验证，验证码 5 分钟过期
+- **用户登录**：邮箱 + 密码登录，返回 access_token（15min）+ refresh_token（7d，HttpOnly Cookie）
+- **Token 自动刷新**：access_token 过期时自动使用 refresh_token 换取新 token，无感续期
+- **JWT 鉴权中间件**：`server/middleware/auth.js`，所有 /api/* 路由强制认证
+- **归属验证辅助**：`server/helpers/ownership.js`，项目/任务/Sprint 级别归属校验（requireProjectOwner / requireTaskOwner 等）
+- **四层防刷机制**：`server/rate-limit.js`，滑动窗口全局限流 + 邮箱冷却 + 验证码暴力破解防护
+- **邮件服务**：`server/email.js`，开发环境控制台输出验证码，生产环境支持 Cloudflare Email Service
+- **Pinia AuthStore**：`frontend/src/stores/auth.js`，token 管理、登录注册、随机头像生成、随机昵称
+- **登录页面**：`frontend/src/views/LoginView.vue`，支持登录 + 跳转注册
+- **注册页面**：`frontend/src/views/RegisterView.vue`，邮箱 + 验证码 + 密码注册流程
+- **用户头像**：看板顶部右侧显示圆形渐变头像（10 种配色方案），取用户名首字或邮箱首字
+- **随机昵称**：首次注册自动生成随机中文昵称（姓 + 名字组合）
+- **头像下拉菜单**：点击头像弹出菜单，显示昵称、邮箱、退出登录选项，点击外部自动关闭
+- **路由守卫**：未登录访问 /kanban 自动跳转 /login，已登录访问 /login 自动跳转 /kanban
+- **axios 双实例**：`http`（普通请求）+ `authHttp`（认证请求 withCredentials），统一拦截器
+- **Vite 代理**：新增 `/auth` 代理规则，与 `/api` 代理并列
+- **3 张新数据表**：users / refresh_tokens / email_verify_codes，外键关联已有表
+
+### 变更
+
+- **server/index.js 全面改造**：新增 /auth/* 路由组（注册/验证/登录/刷新/登出），全部 27 个 /api/* 路由增加鉴权 + 数据隔离（WHERE user_id=?）
+- **数据迁移**：首次启动为已有数据创建默认用户（legacy@kanlite.local），全部数据归入该用户，`_meta._user_migrated` 标志防重复
+- **KanbanBoard 顶部栏**：用户头像放置于新建 Sprint 按钮右侧
+- **cookie sameSite**：开发环境 `'lax'`（跨端口兼容），生产环境 `'strict'`
+- **前端 package.json**：新增 pinia 依赖
+- **后端 package.json**：新增 bcryptjs / jsonwebtoken / cookie-parser / dotenv 依赖
+
+### 修复
+
+- **[关键] 登录响应解包错误**：后端返回 `{ data: { access_token, user } }`，前端误用解构 `const { data }` 导致 token 为 undefined，改为 `response.data.data.access_token`
+- **[高] 循环依赖导致静默失败**：api/index.js ↔ stores/auth.js 互引导致 Vite ESM 加载异常，拦截器改用 sessionStorage + 动态 import()
+- **[中] Cookie 跨端口被拒**：sameSite 从 `'strict'` 改为 `'lax'`（开发环境）
+- **[中] import 路径错误**：stores/auth.js 引用 api 从 `'./api/index.js'` 改为 `'../api/index.js'`
+
+---
+
+## [0.11.0] - 2026-04-26
+
+### 新增
+
+- **任务计划完成时间 (due_date)**：任务卡片新增「计划完成时间」字段，新建/编辑时均可通过 vanilla-calendar-pro 日历选择器设置
+- **TaskCard 到期时间展示**：卡片底部右侧显示计划完成时间（`MM/DD` 格式），已过期标红 + ⚠ 警告图标，未过期灰色 + ✓ 对勾图标
+- **新建项目首个 Sprint 结束日期**：创建项目时必须填写首个 Sprint 的结束日期，提交后自动创建该 Sprint（无需手动再建）
+- **ProjectModal 日期选择器美化**：将原生 `input[type=date]` 替换为 vanilla-calendar-pro 自定义日历，与新建 Sprint 弹窗样式完全一致（紫蓝渐变选中态、悬浮高亮、淡入动画）
+
+### 变更
+
+- **TaskModal 隐藏状态选项**：编辑模式不再显示状态下拉框，任务状态由拖拽到哪列自动决定
+- **TaskModal 新建模式增强**：新建时也展示计划完成时间字段，不再仅支持标题回车创建
+- **日历智能定位**：日期选择器检测视口下方空间不足时自动向上弹出（`.calendar-up`），确保不被裁剪
+- **弹窗 overflow 调整**：`.task-modal` 改为 `overflow: visible`，日历弹出层可超出弹窗边界
+- **Sprint 去重规则简化**：从「同项目下相同 end_date + 相同 name」去重改为仅按 `end_date` 去重（同一天只允许一个 Sprint）
+- **Schema 自动迁移**：新增 `migrateSchema()` 函数，启动时自动检测并补齐缺失的数据库列（如 `due_date`），无需手动 ALTER TABLE
+
+### 修复
+
+- **[中] 日期选择器被弹窗裁剪**：`.task-modal` 从 `overflow: hidden` 改为 `overflow: visible`，配合智能向上弹出逻辑彻底解决
+
+---
+
+## [0.10.0] - 2026-04-25
 
 ### 新增
 

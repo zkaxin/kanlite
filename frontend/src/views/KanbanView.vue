@@ -25,7 +25,7 @@
       <!-- 无项目时的空状态 -->
       <div v-if="!currentProject" class="empty-state">
         <div class="empty-state-inner">
-          <img src="/kanlite-logo.png" alt="KanLite" class="empty-logo">
+          <div class="empty-logo-text">K</div>
           <h2>欢迎使用 KanLite</h2>
           <p>选择左侧项目，或创建一个新项目开始</p>
           <button class="btn-create-first" @click="openProjectModal(null)">
@@ -606,6 +606,21 @@ const handleExport = async () => {
   height: 72px;
   object-fit: contain;
   margin-bottom: 4px;
+  opacity: 0.6;
+}
+
+.empty-logo-text {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 4px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #6239F6, #297AF2);
+  color: white;
+  font-size: 42px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   opacity: 0.6;
 }
 
