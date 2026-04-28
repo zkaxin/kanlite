@@ -3,6 +3,7 @@ import LandingPage from '../views/LandingPage.vue'
 import KanbanView from '../views/KanbanView.vue'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
+import OAuthCallback from '../views/OAuthCallback.vue'
 
 const routes = [
   {
@@ -27,6 +28,12 @@ const routes = [
     name: 'Kanban',
     component: KanbanView,
     meta: { requiresAuth: true }
+  },
+  {
+    path: '/oauth/callback',
+    name: 'OAuthCallback',
+    component: OAuthCallback,
+    meta: { guest: true }
   }
 ]
 

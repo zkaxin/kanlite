@@ -7,6 +7,47 @@
 
 ---
 
+## [0.14.0] - 2026-04-28
+
+### 新增
+
+- **Google OAuth 登录**：支持通过 Google 账号一键登录，无需密码和验证码
+- **Passport.js 集成**：引入 `passport` + `passport-google-oauth20` 策略处理 OAuth 2.0 认证流程
+- **OAuthButton 组件**：登录/注册页面新增「使用 Google 账号登录」按钮（带 Google 官方 SVG 图标）
+- **OAuthCallback 页面**：新增 `/oauth/callback` 回调页面处理 OAuth 重定向中的 token 和用户信息
+- **Google OAuth 状态接口**：`GET /auth/google/status` 返回是否已配置 Google OAuth（前端据此显示/隐藏按钮）
+- **邮箱自动合并**：若用户已有同邮箱的账号（邮箱注册），首次 Google 登录时自动关联 `google_id`，不创建重复账号
+- **头像同步**：从 Google Profile 同步头像 URL 到 `users.avatar_url`
+- **OAuth 用户自动标记已验证**：Google 登录用户 `email_verified=1`
+
+### 变更
+
+- **后端依赖新增**：`passport@0.7+`, `passport-google-oauth20@2.0+`
+- **server/.env 新增字段**：`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+- **路由新增**：`/auth/google`, `/auth/google/callback`, `/auth/google/status`, `/oauth/callback`
+
+### 配置说明
+
+在 Google Cloud Console 创建 OAuth 2.0 Client ID 后，填写 `server/.env`：
+```
+GOOGLE_CLIENT_ID=<your-client-id>
+GOOGLE_CLIENT_SECRET=<your-client-secret>
+```
+回调 URI 设置为：`http://localhost:3001/auth/google/callback`（开发环境）
+
+---
+
+## [0.13.1] - 2026-04-28
+
+### 修复
+
+- **[关键] 刷新页面退出登录**：根因是 `verifyRefreshToken` 返回 `accessToken`（驼峰命名），但前端 `_doRestore()` 取 `payload.data.access_token`（下划线命名）→ token 为 undefined → `isLoggedIn` 永远 false → 路由守卫跳转登录页。统一后端返回字段为 `access_token`，前端加兼容读取 `accessToken || access_token`
+- **Token 轮换自毁**：`verifyRefreshToken` 成功后 `revokeRefreshToken` 删除旧 token，并发 refresh 请求用旧 token 找不到 → 401。移除轮换，refresh 不删除 token，仅在 logout 或过期时清除
+- **路由守卫与组件并发竞态**：页面刷新时 `restoreSession()` 和 `onMounted` API 请求并发执行，token 未恢复就发请求 → 401 → 拦截器重复刷新。新增 `_restorePromise` 缓存 Promise 防重复调用，401 拦截器感知 in-flight restorePromise
+- **清理 debug 日志**：移除路由守卫、auth store、server refresh route 中的临时调试日志
+
+---
+
 ## [0.13.0] - 2026-04-28
 
 ### 新增

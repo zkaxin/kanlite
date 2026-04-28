@@ -89,6 +89,16 @@
         </div>
       </form>
 
+      <!-- 分割线 -->
+      <div class="divider-row">
+        <span class="divider-line"></span>
+        <span class="divider-text">或</span>
+        <span class="divider-line"></span>
+      </div>
+
+      <!-- Google OAuth 登录 -->
+      <OAuthButton :disabled="loading" />
+
       <div class="auth-footer">
         已有账户？<router-link to="/login" class="auth-link">立即登录</router-link>
       </div>
@@ -105,6 +115,7 @@ import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
 import http from '../api/index.js'
+import OAuthButton from '../components/OAuthButton.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -375,6 +386,25 @@ async function handleVerify() {
 .timer-text {
   font-size: 13px;
   color: #999;
+}
+
+.divider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.divider-line {
+  flex: 1;
+  height: 1px;
+  background: #e0e0e0;
+}
+
+.divider-text {
+  font-size: 12px;
+  color: #aaa;
+  white-space: nowrap;
 }
 
 </style>

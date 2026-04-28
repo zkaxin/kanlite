@@ -7,6 +7,8 @@ import Database from 'better-sqlite3'
 import dotenv from 'dotenv'
 import cookieParser from 'cookie-parser'
 import bcrypt from 'bcryptjs'
+import passport from 'passport'
+import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 
 // 加载环境变量
 dotenv.config()
@@ -361,6 +363,77 @@ app.use(cors())
 app.use(express.json())
 app.use(cookieParser())
 
+// ==================== Passport + Google OAuth ====================
+app.use(passport.initialize())
+
+// Google OAuth 策略（仅在配置了 Client ID 时启用）
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
+
+if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
+  passport.use(new GoogleStrategy({
+    clientID: GOOGLE_CLIENT_ID,
+    clientSecret: GOOGLE_CLIENT_SECRET,
+    callbackURL: '/auth/google/callback'
+  }, (accessToken, refreshToken, profile, done) => {
+    try {
+      const googleId = profile.id
+      const email = profile.emails?.[0]?.value
+      const displayName = profile.displayName || email?.split('@')[0] || 'Google用户'
+      const avatarUrl = profile.photos?.[0]?.value || null
+
+      if (!email) {
+        return done(new Error('Google 账号未关联邮箱'), null)
+      }
+
+      // 查找是否已有 google_id 匹配的用户
+      let user = db.prepare('SELECT * FROM users WHERE google_id = ?').get(googleId)
+
+      if (user) {
+        // 已有 Google 账号关联用户，更新头像和昵称
+        db.prepare(`
+          UPDATE users SET avatar_url = COALESCE(?, avatar_url), updated_at = ?
+          WHERE id = ?
+        `).run(avatarUrl, new Date().toISOString(), user.id)
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
+        return done(null, user)
+      }
+
+      // 查找是否已有同邮箱的用户（邮箱合并）
+      user = db.prepare('SELECT * FROM users WHERE email = ?').get(email)
+
+      if (user) {
+        // 关联 Google ID 到已有用户
+        db.prepare(`
+          UPDATE users SET google_id = ?, avatar_url = COALESCE(?, avatar_url),
+          email_verified = 1, updated_at = ?
+          WHERE id = ?
+        `).run(googleId, avatarUrl, new Date().toISOString(), user.id)
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
+        return done(null, user)
+      }
+
+      // 全新用户，创建
+      const userId = genId()
+      const now = new Date().toISOString()
+      db.prepare(`
+        INSERT INTO users (id, email, display_name, avatar_url, provider, google_id, email_verified, created_at)
+        VALUES (?, ?, ?, ?, 'google', ?, 1, ?)
+      `).run(userId, email, displayName, avatarUrl, googleId, now)
+
+      user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google' }
+      return done(null, user)
+    } catch (err) {
+      return done(err, null)
+    }
+  }))
+
+  console.log('✅ Google OAuth 策略已启用')
+} else {
+  console.log('⚠️  Google OAuth 未配置（缺少 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET）')
+}
+
 // 邮箱格式校验
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
@@ -595,6 +668,51 @@ app.post('/auth/logout', (req, res) => {
   if (token) revokeRefreshToken(db, token)
   res.clearCookie('refresh_token')
   res.json({ success: true, message: '已注销' })
+})
+
+// ==================== Google OAuth 路由 ====================
+
+// GET /auth/google — 发起 Google OAuth 登录
+app.get('/auth/google',
+  (req, res, next) => {
+    if (!GOOGLE_CLIENT_ID) {
+      return res.status(503).json({ success: false, error: 'Google 登录未配置' })
+    }
+    // 保存来源页面到 session（通过 state 参数传递）
+    const state = req.query.redirect || ''
+    passport.authenticate('google', {
+      scope: ['profile', 'email'],
+      state
+    })(req, res, next)
+  }
+)
+
+// GET /auth/google/callback — Google OAuth 回调
+app.get('/auth/google/callback',
+  passport.authenticate('google', { session: false, failureRedirect: '/login?error=google_auth_failed' }),
+  (req, res) => {
+    const user = req.user
+    // 签发 JWT
+    const userData = { id: user.id, email: user.email, display_name: user.display_name }
+    const accessToken = signAccessToken(userData)
+    const refreshToken = storeRefreshToken(db, user.id)
+
+    // 设置 httpOnly cookie
+    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
+
+    // 重定向到前端 OAuth 回调页面
+    const redirectPath = req.query.state || '/kanban'
+    const redirectUrl = `${FRONTEND_URL}/oauth/callback?access_token=${accessToken}&user=${encodeURIComponent(JSON.stringify(userData))}&redirect=${encodeURIComponent(redirectPath)}`
+    res.redirect(redirectUrl)
+  }
+)
+
+// GET /auth/google/status — 检查 Google OAuth 是否已配置
+app.get('/auth/google/status', (req, res) => {
+  res.json({
+    success: true,
+    enabled: !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET)
+  })
 })
 
 // GET /auth/me — 获取当前用户信息
