@@ -33,7 +33,13 @@ http.interceptors.response.use(
 
       try {
         const authStore = await getAuthStore()
-        await authStore.refresh()
+        // 如果 restoreSession 正在进行中（页面刷新后首次），等待它完成而不是另发 refresh
+        if (authStore._restorePromise) {
+          await authStore._restorePromise
+        } else {
+          // 正常使用中的 token 过期，执行 refresh
+          await authStore.refresh()
+        }
         // 重试原请求
         originalRequest.headers.Authorization = `Bearer ${authStore.token}`
         return http(originalRequest)

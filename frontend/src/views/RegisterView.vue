@@ -97,20 +97,6 @@
         <router-link to="/" class="auth-link">← 返回首页</router-link>
       </div>
     </div>
-
-    <!-- 历史数据继承弹窗 -->
-    <div v-if="showLegacyModal" class="modal-overlay" @click.self="skipLegacy">
-      <div class="legacy-modal">
-        <h3>🎉 注册成功！</h3>
-        <p>检测到系统存在历史项目数据。是否将这些数据归属到您的账户？</p>
-        <div class="legacy-buttons">
-          <button class="btn-primary" @click="claimLegacy" :disabled="claiming">
-            {{ claiming ? '继承中...' : '继承数据' }}
-          </button>
-          <button class="btn-secondary" @click="skipLegacy">不继承</button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -119,7 +105,6 @@ import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
 import http from '../api/index.js'
-import { authHttp } from '../api/index.js'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -133,8 +118,6 @@ const codeRefs = ref([])
 const errorMsg = ref('')
 const loading = ref(false)
 const resendTimer = ref(0)
-const showLegacyModal = ref(false)
-const claiming = ref(false)
 
 const code = computed(() => codeDigits.value.join(''))
 
@@ -200,42 +183,13 @@ async function handleVerify() {
   try {
     await auth.verifyEmail(email.value, password.value, code.value)
 
-    // 检查是否有 _legacy 数据可继承
-    try {
-      const { data } = await http.get('/projects')
-      // 如果没有自己的项目，可能可以继承 _legacy 的
-      if (!data.data || data.data.length === 0) {
-        showLegacyModal.value = true
-        return  // 不跳转，等用户选择
-      }
-    } catch {
-      // 忽略，直接跳转
-    }
-
     router.push('/kanban')
   } catch (err) {
     errorMsg.value = err.response?.data?.error || '验证失败'
   } finally {
     loading.value = false
   }
-}
-
-async function claimLegacy() {
-  claiming.value = true
-  try {
-    await authHttp.post('/auth/claim-legacy')
-  } catch {
-    // 忽略错误
   }
-  showLegacyModal.value = false
-  claiming.value = false
-  router.push('/kanban')
-}
-
-function skipLegacy() {
-  showLegacyModal.value = false
-  router.push('/kanban')
-}
 </script>
 
 <style scoped>
@@ -423,41 +377,4 @@ function skipLegacy() {
   color: #999;
 }
 
-/* 历史数据继承弹窗 */
-.modal-overlay {
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0,0,0,0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.legacy-modal {
-  background: #fff;
-  border-radius: 16px;
-  padding: 32px;
-  max-width: 380px;
-  width: 90%;
-  text-align: center;
-}
-
-.legacy-modal h3 {
-  font-size: 20px;
-  margin: 0 0 12px;
-}
-
-.legacy-modal p {
-  color: #666;
-  font-size: 14px;
-  margin: 0 0 24px;
-  line-height: 1.5;
-}
-
-.legacy-buttons {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
 </style>

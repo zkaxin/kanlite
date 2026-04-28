@@ -51,6 +51,8 @@ export function revokeRefreshToken(db, token) {
 
 /**
  * 验证 refresh token 并签发新 access token
+ * 注意：不做 token 轮换（不删除旧 token），避免并发 refresh 导致的自毁问题
+ * Token 只在 logout 或过期时才被清除
  */
 export function verifyRefreshToken(db, token) {
   if (!token) throw new Error('未提供刷新令牌')
@@ -70,11 +72,9 @@ export function verifyRefreshToken(db, token) {
   const user = db.prepare('SELECT id, email, display_name FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
 
-  // 轮换：删除旧 token，生成新 token
-  revokeRefreshToken(db, token)
   const newAccessToken = signAccessToken(user)
 
-  return { accessToken: newAccessToken, user }
+  return { access_token: newAccessToken, user }
 }
 
 /**
