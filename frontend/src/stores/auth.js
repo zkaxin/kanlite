@@ -82,12 +82,14 @@ export const useAuthStore = defineStore('auth', {
      * 头像首字母
      */
     avatarLetter: (state) => {
-      const name = state.user?.display_name || ''
-      if (name && !name.match(/^\d+$/)) {
-        return name.charAt(0).toUpperCase()
+      // 优先用 displayName（纯数字 display_name 会生成随机昵称）
+      const display = state.user?.display_name || ''
+      if (display && !display.match(/^\d+$/)) {
+        return display.charAt(0).toUpperCase()
       }
+      // 纯数字 display_name → 用随机昵称的首字母
       if (state.user?.email) {
-        return state.user.email.charAt(0).toUpperCase()
+        return generateNickname(state.user.email).charAt(0).toUpperCase()
       }
       return '?'
     }
@@ -204,6 +206,16 @@ export const useAuthStore = defineStore('auth', {
       const payload = response.data
       this.setAuth(payload.data.access_token, payload.data.user)
       return payload.data
+    },
+
+    /**
+     * 更新本地用户信息（设置页修改后即时同步）
+     */
+    updateUser(partial) {
+      if (this.user) {
+        this.user = { ...this.user, ...partial }
+        try { sessionStorage.setItem('kanlite_user', JSON.stringify(this.user)) } catch {}
+      }
     }
   }
 })

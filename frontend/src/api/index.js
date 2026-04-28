@@ -121,6 +121,14 @@ export const taskApi = {
 // 导出备份
 export const exportData = () => http.get('/export')
 
+// 用户设置接口
+export const userApi = {
+  getProfile: () => http.get('/user'),
+  updateProfile: (data) => http.put('/user/profile', data),
+  sendResetCode: () => http.post('/user/send-reset-code'),
+  changePassword: (data) => http.put('/user/password', data)
+}
+
 // 评论接口
 export const commentApi = {
   getByTask: (taskId) => http.get(`/tasks/${taskId}/comments`),

@@ -458,12 +458,19 @@ function checkEmailCooldown(email) {
   }
 }
 
-// 清除该邮箱未使用的旧验证码
-function invalidateOldCodes(email) {
-  db.prepare(`
-    UPDATE email_verify_codes SET used = 1
-    WHERE email = ? AND used = 0
-  `).run(email)
+// 清除该邮箱未使用的旧验证码（可按 purpose 过滤）
+function invalidateOldCodes(email, purpose) {
+  if (purpose) {
+    db.prepare(`
+      UPDATE email_verify_codes SET used = 1
+      WHERE email = ? AND used = 0 AND purpose = ?
+    `).run(email, purpose)
+  } else {
+    db.prepare(`
+      UPDATE email_verify_codes SET used = 1
+      WHERE email = ? AND used = 0
+    `).run(email)
+  }
 }
 
 // 存储验证码到数据库
@@ -755,6 +762,168 @@ app.post('/auth/claim-legacy', authMiddleware, (req, res) => {
 
 // 所有 /api/* 统一挂载鉴权中间件和数据隔离
 app.use('/api', (req, res, next) => authMiddleware(req, res, next))
+
+// ==================== 用户设置接口（v0.15.0）====================
+
+// GET /api/user — 获取当前用户详情
+app.get('/api/user', (req, res) => {
+  const user = db.prepare(
+    'SELECT id, email, display_name, avatar_url, provider, email_verified, created_at, updated_at FROM users WHERE id = ?'
+  ).get(req.userId)
+
+  if (!user) {
+    return res.status(404).json({ success: false, message: '用户不存在' })
+  }
+
+  res.json({ success: true, data: user })
+})
+
+// PUT /api/user/profile — 修改昵称和头像
+app.put('/api/user/profile', (req, res) => {
+  const { display_name, avatar_url } = req.body
+
+  // 构建更新字段
+  const updates = []
+  const values = []
+
+  if (display_name !== undefined) {
+    const trimmed = String(display_name).trim()
+    if (!trimmed || trimmed.length > 20) {
+      return res.status(400).json({ success: false, message: '昵称长度应为 1~20 个字符' })
+    }
+    updates.push('display_name = ?')
+    values.push(trimmed)
+  }
+
+  if (avatar_url !== undefined) {
+    const trimmed = String(avatar_url).trim()
+    // 允许空字符串（清除头像，回退到首字母）
+    if (trimmed && !/^https?:\/\/.+/i.test(trimmed)) {
+      return res.status(400).json({ success: false, message: '头像地址须为合法 HTTP(S) URL' })
+    }
+    updates.push('avatar_url = ?')
+    values.push(trimmed)
+  }
+
+  if (updates.length === 0) {
+    return res.status(400).json({ success: false, message: '没有需要修改的内容' })
+  }
+
+  updates.push("updated_at = ?")
+  values.push(new Date().toISOString())
+  values.push(req.userId)
+
+  db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values)
+
+  // 返回更新后的用户信息
+  const user = db.prepare(
+    'SELECT id, email, display_name, avatar_url, provider, email_verified, created_at, updated_at FROM users WHERE id = ?'
+  ).get(req.userId)
+
+  res.json({ success: true, data: user })
+})
+
+// POST /api/user/send-reset-code — 发送修改密码验证码
+app.post('/api/user/send-reset-code', async (req, res) => {
+  const clientIp = getClientIp(req)
+
+  try {
+    // 查询当前用户邮箱
+    const user = db.prepare('SELECT id, email, provider FROM users WHERE id = ?').get(req.userId)
+    if (!user) {
+      return res.status(404).json({ success: false, message: '用户不存在' })
+    }
+
+    // OAuth 用户不需要修改密码
+    if (user.provider === 'google') {
+      return res.status(400).json({ success: false, message: 'OAuth 用户请通过第三方平台管理密码' })
+    }
+
+    // 邮箱冷却检查
+    checkEmailCooldown(user.email)
+
+    // 生成 + 存储 + 发送验证码
+    invalidateOldCodes(user.email, 'reset_password')
+    const code = generateCode(6)
+    storeCode(user.email, code, 'reset_password')
+
+    await sendVerificationEmail(user.email, code)
+
+    res.json({ success: true, message: '验证码已发送' })
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message })
+  }
+})
+
+// PUT /api/user/password — 通过验证码修改密码
+app.put('/api/user/password', (req, res) => {
+  const { code, new_password } = req.body
+  const clientIp = getClientIp(req)
+
+  if (!code || !new_password) {
+    return res.status(400).json({ success: false, message: '请填写验证码和新密码' })
+  }
+
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ success: false, message: '验证码为6位数字' })
+  }
+
+  if (new_password.length < 6) {
+    return res.status(400).json({ success: false, message: '新密码长度不能少于 6 个字符' })
+  }
+
+  // 查询用户
+  const user = db.prepare('SELECT id, email, password_hash, provider FROM users WHERE id = ?').get(req.userId)
+  if (!user) {
+    return res.status(404).json({ success: false, message: '用户不存在' })
+  }
+
+  // OAuth 用户不支持
+  if (user.provider === 'google') {
+    return res.status(400).json({ success: false, message: 'OAuth 用户请通过第三方平台管理密码' })
+  }
+
+  // 查询验证码记录
+  const record = db.prepare(`
+    SELECT * FROM email_verify_codes
+    WHERE email = ? AND used = 0 AND purpose = 'reset_password'
+    ORDER BY created_at DESC LIMIT 1
+  `).get(user.email)
+
+  if (!record) {
+    return res.status(400).json({ success: false, message: '请先获取验证码' })
+  }
+
+  // 过期检查
+  if (Date.now() - new Date(record.expires_at).getTime() > 0) {
+    db.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+    return res.status(400).json({ success: false, message: '验证码已过期，请重新获取' })
+  }
+
+  // 错误次数检查
+  const attemptKey = `${clientIp}:${user.email}:reset`
+  const attemptResult = verifyAttemptLimiter.check(attemptKey)
+  if (!attemptResult.allowed) {
+    return res.status(429).json({ success: false, message: '尝试次数过多，请15分钟后重试' })
+  }
+
+  // 安全比较验证码
+  if (!safeCompare(record.code, code)) {
+    const remaining = verifyAttemptLimiter.maxRequests - (attemptResult.remaining + 1)
+    return res.status(400).json({ success: false, message: `验证码错误，还剩 ${remaining} 次机会` })
+  }
+
+  // 验证成功，更新密码
+  const newHash = bcrypt.hashSync(new_password, 12)
+  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+    newHash, new Date().toISOString(), req.userId
+  )
+
+  // 标记验证码已用
+  db.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+
+  res.json({ success: true, message: '密码修改成功' })
+})
 
 // ==================== 项目接口（改造：加 creator_id 过滤/注入）====================
 

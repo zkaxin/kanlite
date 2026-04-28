@@ -63,11 +63,12 @@
       <div class="user-avatar-wrapper" ref="userMenuRef">
         <div
           class="user-avatar"
-          :style="{ background: `linear-gradient(135deg, ${avatarColors[0]}, ${avatarColors[1]})` }"
+          :style="userAvatarStyle"
           @click.stop="toggleUserMenu"
           :title="displayName"
         >
-          {{ avatarLetter }}
+          <img v-if="userAvatarUrl" :src="userAvatarUrl" class="user-avatar-img" @error="handleAvatarError($event)" />
+          <span v-else>{{ avatarLetter }}</span>
         </div>
         <!-- 下拉菜单 -->
         <Transition name="dropdown">
@@ -75,9 +76,10 @@
             <div class="user-menu-header">
               <div
                 class="user-menu-avatar"
-                :style="{ background: `linear-gradient(135deg, ${avatarColors[0]}, ${avatarColors[1]})` }"
+                :style="userAvatarStyle"
               >
-                {{ avatarLetter }}
+                <img v-if="userAvatarUrl" :src="userAvatarUrl" class="user-avatar-img" @error="handleAvatarError($event)" />
+                <span v-else>{{ avatarLetter }}</span>
               </div>
               <div class="user-menu-info">
                 <span class="user-menu-name">{{ displayName }}</span>
@@ -85,6 +87,10 @@
               </div>
             </div>
             <div class="user-menu-divider"></div>
+            <button class="user-menu-item" @click="goSettings">
+              <i class="bi bi-gear"></i>
+              个人设置
+            </button>
             <button class="user-menu-item logout" @click="handleLogout">
               <i class="bi bi-box-arrow-right"></i>
               退出登录
@@ -266,6 +272,15 @@ const avatarColors = computed(() => auth.avatarColors)
 const avatarLetter = computed(() => auth.avatarLetter)
 const displayName = computed(() => auth.displayName)
 const userEmail = computed(() => auth.user?.email || '')
+const userAvatarUrl = computed(() => auth.user?.avatar_url || '')
+
+const userAvatarStyle = computed(() => ({
+  background: userAvatarUrl.value ? 'none' : `linear-gradient(135deg, ${avatarColors.value[0]}, ${avatarColors.value[1]})`
+}))
+
+function handleAvatarError(e) {
+  e.target.style.display = 'none'
+}
 
 const showUserMenu = ref(false)
 const userMenuRef = ref(null)
@@ -285,6 +300,12 @@ const handleLogout = async () => {
   await auth.logout()
   router.push('/login')
 }
+
+const goSettings = () => {
+  showUserMenu.value = false
+  router.push('/settings')
+}
+
 import ConfirmModal from './ConfirmModal.vue'
 import FilterSelect from './FilterSelect.vue'
 import { columnApi } from '../api'
@@ -817,13 +838,20 @@ watch(() => props.project?.columns, () => {
   justify-content: center;
   cursor: pointer;
   transition: transform 0.15s, box-shadow 0.15s;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  box-shadow: 0 4px 12px rgba(98, 57, 246, 0.2);
   user-select: none;
+  overflow: hidden;
+}
+
+.user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .user-avatar:hover {
   transform: scale(1.08);
-  box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+  box-shadow: 0 6px 18px rgba(98, 57, 246, 0.3);
 }
 
 .user-menu {
@@ -856,6 +884,7 @@ watch(() => props.project?.columns, () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .user-menu-info {
