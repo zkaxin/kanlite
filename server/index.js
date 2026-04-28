@@ -36,6 +36,25 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = 3001
 
+// ==================== Cookie 工具 ====================
+/**
+ * 判断是否应该使用 secure cookie
+ * 真正的 HTTPS 环境才设 secure，避免本地 http 开发时 cookie 无法写入
+ */
+function isSecure() {
+  // 显式配置了 HTTPS 环境变量
+  if (process.env.HTTPS === 'true' || process.env.PROTOCOL === 'https') return true
+  return false
+}
+
+/** 统一的 refresh_token cookie 选项 */
+const COOKIE_OPTS = {
+  httpOnly: true,
+  secure: isSecure(),
+  sameSite: isSecure() ? 'strict' : 'lax',
+  maxAge: 30 * 24 * 3600 * 1000  // 30天
+}
+
 // ==================== ID 生成工具 ====================
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 const genId = (len = 6) => {
@@ -507,12 +526,7 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     const refreshToken = storeRefreshToken(db, userId)
 
     // 设置 httpOnly cookie
-    res.cookie('refresh_token', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: process.env.NODE_ENV === 'production' ? 'strict' : 'lax',
-      maxAge: 30 * 24 * 3600 * 1000  // 30天
-    })
+    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
 
     res.json({
       success: true,
@@ -551,12 +565,7 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
     const accessToken = signAccessToken(userData)
     const refreshToken = storeRefreshToken(db, user.id)
 
-    res.cookie('refresh_token', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 30 * 24 * 3600 * 1000
-    })
+    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
 
     res.json({
       success: true,
@@ -573,13 +582,6 @@ app.post('/auth/refresh', createRateLimitMiddleware(authLimiter), (req, res) => 
 
   try {
     const result = verifyRefreshToken(db, token)
-    res.cookie('refresh_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: process.env.NODE_ENV === 'production' ? 'strict' : 'lax',
-      maxAge: 30 * 24 * 3600 * 1000
-    })
-
     res.json({ success: true, data: result })
   } catch (err) {
     res.clearCookie('refresh_token')

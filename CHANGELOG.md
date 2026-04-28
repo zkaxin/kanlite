@@ -19,12 +19,14 @@
 - **邮件服务重构**：`server/email.js` 生产环境从 Cloudflare API 切换为 Resend SDK（`Resend.emails.send()`）
 - **环境变量调整**：`CF_ACCOUNT_ID`/`CF_API_TOKEN` → `RESEND_API_KEY`
 - **默认发件地址**：开发/测试环境可使用 Resend 免费提供的 `onboarding@resend.dev`
+- **Cookie 安全策略优化**：refresh_token 的 `secure` 标志改为基于实际 HTTPS 协议判断，而非仅看 `NODE_ENV`（修复本地 http 环境下 cookie 无法写入导致刷新后跳转登录的问题）
+- **Cookie 统一管理**：3 处 cookie 设置统一为 `COOKIE_OPTS` 常量
+- **注册流程简化**：移除历史数据继承弹窗（新用户注册即为空账户，无需继承 _legacy 数据）
 
-### 技术细节
+### 修复
 
-- Resend 免费额度 3,000 封/月，满足当前阶段需求
-- 开发环境仍保持 console.log 输出验证码（无需配置 API Key 即可本地调试）
-- `sendVerificationEmail()` 接口不变，前端零改动
+- **刷新页面跳转登录**：`NODE_ENV=production` 时 cookie 设 `secure=true`，本地 http 环境浏览器拒绝写入，导致 refresh_token 丢失，页面刷新后无法恢复会话
+- **数据归属**：5 个历史 `_legacy` 项目归属给 `378917043@qq.com` 用户
 
 ---
 

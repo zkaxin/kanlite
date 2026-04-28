@@ -56,7 +56,8 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: null,       // access_token（内存，页面刷新丢失）
     user: null,         // 当前用户信息 { id, email, display_name }
-    initialized: false   // 是否已尝试从 /auth/me 恢复会话
+    initialized: false,   // 是否已尝试从 /auth/me 恢复会话
+    _restorePromise: null // 缓存恢复会话的 promise，防止并发重复调用
   }),
 
   getters: {
@@ -116,19 +117,36 @@ export const useAuthStore = defineStore('auth', {
 
     /**
      * 尝试恢复会话（页面刷新时调用）
+     * 使用 Promise 缓存：多个并发调用共享同一个 promise
      */
     async restoreSession() {
-      if (this.initialized) return
-      this.initialized = true
+      // 已成功恢复过，直接返回
+      if (this.token && this.user) return true
 
+      // 正在恢复中，复用已有 promise（防止并发重复请求）
+      if (this._restorePromise) return this._restorePromise
+
+      this._restorePromise = this._doRestore()
+      try {
+        return await this._restorePromise
+      } finally {
+        this._restorePromise = null
+        this.initialized = true
+      }
+    },
+
+    /**
+     * 实际执行恢复会话的内部方法
+     */
+    async _doRestore() {
       try {
         const response = await authHttp.post('/auth/refresh')
         const payload = response.data
         if (payload.success && payload.data) {
-          this.setAuth(payload.data.access_token, payload.data.user)
+          this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
         }
         return !!payload.success
-      } catch {
+      } catch (err) {
         this.clearAuth()
         return false
       }
@@ -142,7 +160,7 @@ export const useAuthStore = defineStore('auth', {
         const response = await authHttp.post('/auth/refresh')
         const payload = response.data
         if (payload.success && payload.data) {
-          this.setAuth(payload.data.access_token, payload.data.user)
+          this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
         }
       } catch {
         this.clearAuth()
