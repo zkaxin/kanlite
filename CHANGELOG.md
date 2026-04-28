@@ -7,6 +7,27 @@
 
 ---
 
+## [0.13.0] - 2026-04-28
+
+### 新增
+
+- **Resend 邮件集成**：生产环境通过 Resend API 发送真实验证码邮件，替代原 Cloudflare Email Service 方案
+- **Resend SDK**：`resend` npm 包作为邮件发送依赖，支持结构化错误处理和发送日志
+
+### 变更
+
+- **邮件服务重构**：`server/email.js` 生产环境从 Cloudflare API 切换为 Resend SDK（`Resend.emails.send()`）
+- **环境变量调整**：`CF_ACCOUNT_ID`/`CF_API_TOKEN` → `RESEND_API_KEY`
+- **默认发件地址**：开发/测试环境可使用 Resend 免费提供的 `onboarding@resend.dev`
+
+### 技术细节
+
+- Resend 免费额度 3,000 封/月，满足当前阶段需求
+- 开发环境仍保持 console.log 输出验证码（无需配置 API Key 即可本地调试）
+- `sendVerificationEmail()` 接口不变，前端零改动
+
+---
+
 ## [0.12.0] - 2026-04-27
 
 ### 重大变更

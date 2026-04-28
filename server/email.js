@@ -1,14 +1,22 @@
 /**
  * 邮件发送模块
- * v0.12.0: 开发环境 console.log，生产环境走 Cloudflare Email Service
+ * v0.13.0: 开发环境 console.log，生产环境走 Resend API
  */
 import crypto from 'crypto'
+import { Resend } from 'resend'
+
+// Resend 客户端（懒初始化）
+function getResendClient() {
+  const apiKey = process.env.RESEND_API_KEY
+  if (!apiKey) return null
+  return new Resend(apiKey)
+}
 
 /**
  * 生成 N 位数字验证码
  * 使用 crypto.randomInt（加密安全随机数）
  */
-function generateCode(digits = 6) {
+export function generateCode(digits = 6) {
   let code = ''
   for (let i = 0; i < digits; i++) {
     code += crypto.randomInt(0, 10).toString()
@@ -18,23 +26,28 @@ function generateCode(digits = 6) {
 
 /**
  * 发送验证码邮件
- * v0.12.0: 开发环境只 console.log，v0.13.0 接入 Cloudflare Email Service
+ * - dev: console.log 打印验证码
+ * - prod: 通过 Resend API 发送真实邮件
+ *
+ * @param {string} email - 收件人邮箱
+ * @param {string} code - 6位数字验证码
+ * @param {{ purpose?: string }} [options] - 可选配置
+ * @returns {Promise<{ success: boolean }>}
  */
-async function sendVerificationEmail(email, code) {
+export async function sendVerificationEmail(email, code, options = {}) {
+  // 开发环境：直接打印到控制台
   if (process.env.NODE_ENV !== 'production') {
     console.log(`[DEV] 验证码发送到 ${email}: ${code}`)
     return { success: true }
   }
 
-  // 生产环境：Cloudflare Email Service REST API（v0.13.0 实现）
-  const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID
-  const CF_API_TOKEN = process.env.CF_API_TOKEN
-  const MAIL_FROM = process.env.MAIL_FROM || 'noreply@kanlite.app'
-
-  if (!CF_ACCOUNT_ID || !CF_API_TOKEN) {
-    console.error('❌ 邮件发送失败: 未配置 CF_ACCOUNT_ID 或 CF_API_TOKEN')
-    throw new Error('邮件服务未配置')
+  // 生产环境：通过 Resend 发送
+  const resend = getResendClient()
+  if (!resend) {
+    throw new Error('邮件服务未配置：请设置 RESEND_API_KEY 环境变量')
   }
+
+  const MAIL_FROM = process.env.MAIL_FROM || 'KanLite <onboarding@resend.dev>'
 
   const html = `
     <div style="font-family:sans-serif;max-width:480px;margin:40px auto">
@@ -44,42 +57,43 @@ async function sendVerificationEmail(email, code) {
                   color:#6239F6;padding:20px;background:#f5f7fd;
                   border-radius:12px;text-align:center">${code}</div>
       <p style="color:#888;font-size:13px">验证码10分钟内有效，请勿泄露给他人。</p>
+      <p style="color:#aaa;font-size:12px;margin-top:24px">
+        如果这不是您的操作，请忽略此邮件。
+      </p>
     </div>
   `
-  const text = `您的 KanLite 验证码是：${code}，10分钟内有效。`
+  const text = `您的 KanLite 验证码是：${code}，10分钟内有效。如果这不是您的操作，请忽略此邮件。`
 
-  const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/email/sending/send`,
-    {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${CF_API_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        to: email,
-        from: { address: MAIL_FROM, name: 'KanLite' },
-        subject: '【KanLite】您的验证码',
-        html,
-        text
-      })
+  try {
+    const { data, error } = await resend.emails.send({
+      from: MAIL_FROM,
+      to: [email],
+      subject: options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码',
+      html,
+      text
+    })
+
+    if (error) {
+      console.error('Resend 发送失败:', error)
+      throw new Error('邮件发送失败: ' + (error.message || '未知错误'))
     }
-  )
 
-  const result = await response.json()
-  if (!result.success) {
-    console.error('邮件发送失败:', result.errors)
-    throw new Error('邮件发送失败: ' + (result.errors[0]?.message || '未知错误'))
+    console.log(`✅ 邮件已发送至 ${email}, messageId: ${data?.id}`)
+    return { success: true, id: data?.id }
+  } catch (err) {
+    // 包装非 Resend 错误
+    if (!err.message.includes('邮件发送失败')) {
+      console.error('Resend 调用异常:', err)
+      throw new Error('邮件服务暂时不可用，请稍后重试')
+    }
+    throw err
   }
-  return result
 }
 
 /**
  * 常量时间字符串比较（防时序攻击）
  */
-function safeCompare(a, b) {
+export function safeCompare(a, b) {
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
-
-export { generateCode, sendVerificationEmail, safeCompare }
