@@ -6,9 +6,10 @@ dist/
 
 # Database (user data)
 server/data/*.json
-server/data/kanban.db
-server/data/kanban.db-shm
-server/data/kanban.db-wal
+server/data/*.db
+server/data/*.db-shm
+server/data/*.db-wal
+server/data/users/
 !server/data/.gitkeep
 !server/data/*.archive
 

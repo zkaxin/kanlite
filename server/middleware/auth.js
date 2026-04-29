@@ -1,9 +1,10 @@
 /**
  * JWT 鉴权中间件
  * 从 Authorization: Bearer <token> 中解析用户身份
- * 注入 req.userId / req.userEmail
+ * 注入 req.userId / req.userEmail / req.globalDb / req.userDb
  */
 import jwt from 'jsonwebtoken'
+import { getGlobalDb, getUserDb } from '../db-factory.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'kanlite-dev-secret-change-in-production-2026'
 const JWT_REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES || '30d'
@@ -20,19 +21,13 @@ export function signAccessToken(user) {
   )
 }
 
-/**
- * 签发 refresh token（30天）
- */
-function signRefreshToken(userId) {
-  const tokenBytes = crypto.randomBytes(32).toString('hex')
-  // refresh_token 存入 DB，这里返回原始值供调用方存储
-  return tokenBytes
-}
-
 import crypto from 'crypto'
 
-// 存储到 DB 的辅助函数
-export function storeRefreshToken(db, userId) {
+/**
+ * 存储到 global.db 的辅助函数（内部自动获取 globalDb）
+ */
+export function storeRefreshToken(userId) {
+  const db = getGlobalDb()
   const token = crypto.randomBytes(32).toString('hex')
   const expiresAt = new Date(Date.now() + parseExpiry(JWT_REFRESH_EXPIRES)).toISOString()
   db.prepare(`
@@ -43,9 +38,10 @@ export function storeRefreshToken(db, userId) {
 }
 
 /**
- * 删除 refresh token
+ * 删除 refresh token（内部自动获取 globalDb）
  */
-export function revokeRefreshToken(db, token) {
+export function revokeRefreshToken(token) {
+  const db = getGlobalDb()
   db.prepare('DELETE FROM refresh_tokens WHERE token = ?').run(token)
 }
 
@@ -54,7 +50,8 @@ export function revokeRefreshToken(db, token) {
  * 注意：不做 token 轮换（不删除旧 token），避免并发 refresh 导致的自毁问题
  * Token 只在 logout 或过期时才被清除
  */
-export function verifyRefreshToken(db, token) {
+export function verifyRefreshToken(token) {
+  const db = getGlobalDb()
   if (!token) throw new Error('未提供刷新令牌')
 
   const record = db.prepare(
@@ -96,6 +93,7 @@ function parseExpiry(str) {
 
 /**
  * Express 中间件：JWT 鉴权
+ * 注入 req.userId / req.userEmail / req.globalDb / req.userDb
  */
 export function authMiddleware(req, res, next) {
   const header = req.headers.authorization
@@ -106,6 +104,8 @@ export function authMiddleware(req, res, next) {
     const payload = jwt.verify(header.slice(7), JWT_SECRET)
     req.userId = payload.sub
     req.userEmail = payload.email
+    req.globalDb = getGlobalDb()
+    req.userDb = getUserDb(payload.sub)
     next()
   } catch (err) {
     res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })

@@ -7,6 +7,51 @@
 
 ---
 
+## [0.16.0] - 2026-04-29
+
+### 重大变更
+
+- **一人一库物理隔离**：数据库架构从单库（kanban.db）升级为 global.db（认证）+ users/u_{userId}.db（业务），每个用户拥有独立的 SQLite 数据库文件，实现物理级数据隔离
+
+### 新增
+
+- **db-factory.js 数据库工厂**：统一数据库连接管理入口，导出 `getGlobalDb()`、`getUserDb(userId)`、`getDbByPath(dbPath)`、`closeAll()`、`initNewUserDb(userId)`
+- **LRU 连接缓存**：最多缓存 200 个用户数据库连接，基于 Map + accessOrder 实现，超限时自动关闭最久未使用的连接
+- **initNewUserDb(userId)**：新用户注册后自动创建独立用户库，含完整 Schema 初始化和默认项目 + Sprint 创建
+- **数据迁移脚本**：`server/migrate-to-per-user-db.js`，幂等迁移：检测 global.db 是否已存在、按 creator_id 拆分项目及关联数据到用户库、备份旧库为 `.bak.{timestamp}`
+- **v0.16.0 实施文档**：`docs/v0.16.0-per-user-db.md`，完整架构设计、核心模块、API 变更、迁移方案
+- **协作功能设计文档**：`docs/collaboration-design.md`，未来版本协作功能规划（shared_projects + project_members + resolveProjectDb）
+
+### 变更
+
+- **auth 中间件改造**：`authMiddleware` 新增注入 `req.globalDb`（认证库）和 `req.userDb`（当前用户业务库），所有认证相关函数（storeRefreshToken / revokeRefreshToken / verifyRefreshToken）内部自动获取 globalDb，不再接受 db 参数
+- **ownership 辅助函数**：参数名从 `db` 改为 `userDb`，逻辑完全不变
+- **server/index.js 核心改造**（103 处 db 引用）：
+  - 移除全局 `const db = new Database(DB_PATH)` 和整个 `db.exec(CREATE TABLE)` / migrateFromJson() / migrateSchema() / 默认项目创建逻辑
+  - `genUniqueId` 从闭包改为接受 `userDb` 参数（因为每个用户库不同）
+  - 预编译查询常量改为函数（`getProjectById` → `getProject(userDb, id)` 等 4 个辅助函数）
+  - `attachCommentCounts` / `getTaskCommentCount` 增加 `userDb` 参数
+  - 邮箱验证码函数（checkEmailCooldown / invalidateOldCodes / storeCode）内部 `const db = getGlobalDb()`
+  - 认证路由用 `const globalDb = getGlobalDb()` 或 `req.globalDb`
+  - 用户设置路由用 `req.globalDb`
+  - 业务路由（projects/tasks/sprints/comments/export）全部用 `req.userDb`
+  - Google OAuth Strategy 内部获取 globalDb，新用户创建后调用 `initNewUserDb(userId)`
+  - claim-legacy 路由简化返回 `{"success":true,"claimed":0,"message":"历史数据已在系统升级时自动完成迁移"}`
+- **.gitignore 更新**：`server/data/kanban.db` 规则泛化为 `server/data/*.db`，新增 `server/data/users/` 排除规则
+
+### 迁移结果
+
+| 项目 | 数据量 |
+|------|--------|
+| 用户 | 7 个（含 1 个 _legacy 占位） |
+| 用户库 | 4 个（仅含项目的用户创建独立库） |
+| 项目 | 9 个 |
+| 任务 | 32 个 |
+| Sprint | 9 个 |
+| 评论 | 3 个 |
+
+---
+
 ## [0.15.0] - 2026-04-28
 
 ### 新增
