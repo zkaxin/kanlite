@@ -7,6 +7,27 @@
 
 ---
 
+## [0.17.0] - 2026-05-05
+
+### 新增
+
+- **LandingPage v3**：新增 `LandingV3.vue` 组件，展示一人一库架构介绍，设为默认版本；版本选择器同步更新（v3/v2/v1 切换）
+- **用户库加密设计方案**：新增 `docs/database-encryption-design.md`，详细对比 SQLCipher / 应用层加密 / 端到端加密三种方案，含密钥管理、性能影响、迁移方案和 Recovery Key 恢复机制
+- **LogoIcon SVG 组件**：新增 `frontend/src/components/LogoIcon.vue`（备用 SVG Logo 组件）
+
+### 变更
+
+- **密码策略升级**：注册和修改密码时密码要求升级为至少 8 位 + 大小写字母 + 数字，正则 `/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/`
+- **bcrypt cost 调整**：从 12 降为 10，在安全性和登录性能间取得更好平衡
+- **登录/注册页 Logo 替换**：标题文字替换为 `kanlite-logo.png` 图片展示（public/kanlite-logo.png）
+- **TaskCard 截止日期优化**：已完成任务（progress≥100 且有 completed_at）隐藏截止日期显示，避免已完成卡片显示过期警告
+
+### 修复
+
+- **SettingsView 返回按钮样式**：按钮文字颜色 `#ccc` → `#999`，禁用状态统一，样式一致
+
+---
+
 ## [0.16.0] - 2026-04-29
 
 ### 重大变更
