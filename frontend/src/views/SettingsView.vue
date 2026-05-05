@@ -133,7 +133,7 @@
               <input
                 v-model="pwd.new_password"
                 type="password"
-                placeholder="请输入新密码（至少 6 位）"
+                placeholder="请输入新密码（至少8位，含大小写字母+数字）"
                 class="form-input"
                 autocomplete="new-password"
               />
@@ -319,7 +319,7 @@ const profileChanged = computed(() => {
 
 const pwdValid = computed(() => {
   return pwd.code && pwd.code.length === 6 && /^\d+$/.test(pwd.code) &&
-         pwd.new_password && pwd.new_password.length >= 6 &&
+         pwd.new_password && /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(pwd.new_password) &&
          pwd.confirm_password && pwd.new_password === pwd.confirm_password
 })
 
@@ -509,8 +509,8 @@ async function changePassword() {
     return
   }
 
-  if (pwd.new_password.length < 6) {
-    toast.value?.show('新密码长度不能少于 6 个字符', 'error')
+  if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(pwd.new_password)) {
+    toast.value?.show('新密码至少8位，需包含大小写字母和数字', 'error')
     pwdLoading.value = false
     return
   }
@@ -551,8 +551,8 @@ onMounted(() => {
   align-items: center;
   gap: 16px;
   padding: 20px 32px;
-  background: #fff;
-  border-bottom: 1px solid #eee;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
   box-shadow: 0 1px 4px rgba(0,0,0,0.04);
 }
 
@@ -561,25 +561,26 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  border: 1.5px solid #e0e0e0;
+  border: 1.5px solid var(--border-color);
   border-radius: 8px;
-  background: #fff;
-  color: #555;
+  background: var(--bg-card);
+  color: var(--text-muted);
   font-size: 14px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: var(--transition);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
 }
 
 .back-btn:hover {
-  border-color: #6239F6;
-  color: #6239F6;
-  background: rgba(98, 57, 246, 0.04);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: rgba(98, 57, 246, 0.25);
 }
 
 .settings-title {
   font-size: 20px;
   font-weight: 700;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   margin: 0;
@@ -596,7 +597,7 @@ onMounted(() => {
 .tabs-bar {
   display: flex;
   gap: 4px;
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 12px;
   padding: 4px;
   margin-bottom: 24px;
@@ -613,7 +614,7 @@ onMounted(() => {
   border: none;
   border-radius: 10px;
   background: transparent;
-  color: #888;
+  color: var(--text-muted);
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
@@ -621,13 +622,13 @@ onMounted(() => {
 }
 
 .tab-btn:hover {
-  color: #555;
-  background: #f8f8fc;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
 }
 
 .tab-btn.active {
   color: #fff;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   box-shadow: 0 2px 8px rgba(98, 57, 246, 0.3);
 }
 
@@ -643,7 +644,7 @@ onMounted(() => {
 
 /* 卡片 */
 .settings-card {
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 16px;
   padding: 32px;
   box-shadow: 0 4px 20px rgba(98, 57, 246, 0.08);
@@ -701,7 +702,7 @@ onMounted(() => {
   right: 0;
   width: 24px;
   height: 24px;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -728,13 +729,13 @@ onMounted(() => {
 }
 
 .name-display:hover {
-  background: #f5f7fd;
+  background: var(--bg-hover);
 }
 
 .name-text {
   font-size: 20px;
   font-weight: 700;
-  color: #333;
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -742,7 +743,7 @@ onMounted(() => {
 
 .name-edit-icon {
   flex-shrink: 0;
-  color: #bbb;
+  color: var(--text-muted);
   transition: color 0.2s;
 }
 
@@ -752,7 +753,7 @@ onMounted(() => {
 
 .name-hint {
   font-size: 13px;
-  color: #aaa;
+  color: var(--text-muted);
   margin-top: 4px;
   padding-left: 10px;
 }
@@ -768,7 +769,7 @@ onMounted(() => {
   border-radius: 10px;
   font-size: 18px;
   font-weight: 600;
-  color: #333;
+  color: var(--text-primary);
   outline: none;
   box-shadow: 0 0 0 3px rgba(98, 57, 246, 0.15);
   box-sizing: border-box;
@@ -780,7 +781,7 @@ onMounted(() => {
   top: 50%;
   transform: translateY(-50%);
   font-size: 12px;
-  color: #bbb;
+  color: var(--text-muted);
 }
 
 /* 表单 */
@@ -792,14 +793,14 @@ onMounted(() => {
   display: block;
   font-size: 13px;
   font-weight: 500;
-  color: #555;
+  color: var(--text-secondary);
   margin-bottom: 6px;
 }
 
 .form-input {
   width: 100%;
   padding: 10px 14px;
-  border: 1.5px solid #e0e0e0;
+  border: 1.5px solid var(--border-color);
   border-radius: 10px;
   font-size: 14px;
   outline: none;
@@ -814,7 +815,7 @@ onMounted(() => {
 
 .form-hint {
   font-size: 12px;
-  color: #aaa;
+  color: var(--text-muted);
   margin-top: 4px;
 }
 
@@ -830,12 +831,12 @@ onMounted(() => {
   flex-shrink: 0;
   width: 72px;
   font-size: 13px;
-  color: #888;
+  color: var(--text-muted);
 }
 
 .info-value {
   font-size: 14px;
-  color: #333;
+  color: var(--text-primary);
 }
 
 /* 消息提示 */
@@ -866,7 +867,7 @@ onMounted(() => {
   font-size: 15px;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   cursor: pointer;
   transition: opacity 0.2s, transform 0.1s;
   margin-top: 8px;
@@ -903,7 +904,7 @@ onMounted(() => {
 }
 
 .avatar-picker-modal {
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 20px;
   padding: 28px;
   width: 420px;
@@ -929,7 +930,7 @@ onMounted(() => {
 .picker-modal-title {
   font-size: 17px;
   font-weight: 700;
-  color: #333;
+  color: var(--text-primary);
 }
 
 .picker-modal-close {
@@ -937,8 +938,8 @@ onMounted(() => {
   height: 32px;
   border: none;
   border-radius: 8px;
-  background: #f5f5f5;
-  color: #888;
+  background: var(--bg-hover);
+  color: var(--text-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -947,8 +948,8 @@ onMounted(() => {
 }
 
 .picker-modal-close:hover {
-  background: #eee;
-  color: #333;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* 当前头像预览 */
@@ -979,7 +980,7 @@ onMounted(() => {
 .picker-label {
   font-size: 14px;
   font-weight: 600;
-  color: #444;
+  color: var(--text-secondary);
 }
 
 .refresh-btn {
@@ -987,10 +988,10 @@ onMounted(() => {
   align-items: center;
   gap: 5px;
   padding: 5px 12px;
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: #fff;
-  color: #777;
+  background: var(--bg-card);
+  color: var(--text-muted);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.2s;
@@ -1014,9 +1015,9 @@ onMounted(() => {
   width: 100%;
   aspect-ratio: 1;
   padding: 8px;
-  border: 2px solid #eef0f8;
+  border: 2px solid rgba(98,57,246,0.12);
   border-radius: 14px;
-  background: #fff;
+  background: var(--bg-card);
   cursor: pointer;
   transition: all 0.2s;
   display: flex;
@@ -1048,7 +1049,7 @@ onMounted(() => {
   right: -4px;
   width: 20px;
   height: 20px;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1064,7 +1065,7 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
+  background: var(--accent-gradient);
   cursor: pointer;
   transition: opacity 0.2s;
 }
@@ -1082,7 +1083,7 @@ onMounted(() => {
   gap: 12px;
   margin-bottom: 20px;
   padding: 12px 16px;
-  background: #f5f7fd;
+  background: var(--bg-hover);
   border-radius: 10px;
 }
 
@@ -1091,13 +1092,13 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #555;
+  color: var(--text-secondary);
   flex: 1;
   min-width: 0;
 }
 
 .code-email-hint strong {
-  color: #333;
+  color: var(--text-primary);
   word-break: break-all;
 }
 
@@ -1106,7 +1107,7 @@ onMounted(() => {
   padding: 7px 16px;
   border: 1.5px solid #6239F6;
   border-radius: 8px;
-  background: #fff;
+  background: var(--bg-card);
   color: #6239F6;
   font-size: 13px;
   font-weight: 600;
@@ -1123,8 +1124,8 @@ onMounted(() => {
 .btn-send-code:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-  border-color: #ccc;
-  color: #999;
+  border-color: var(--border-color);
+  color: var(--text-muted);
 }
 
 .code-input {

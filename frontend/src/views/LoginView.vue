@@ -2,8 +2,8 @@
   <div class="auth-page">
     <div class="auth-card">
       <div class="auth-logo">
-        <div class="logo-icon">K</div>
-        <h1>KanLite</h1>
+        <img src="/kanlite-logo.png" alt="KanLite" class="logo-img" />
+       <!-- <h1>KanLite</h1> -->
         <p class="auth-subtitle">轻量看板，高效协作</p>
       </div>
 
@@ -111,18 +111,9 @@ async function handleLogin() {
   margin-bottom: 32px;
 }
 
-.logo-icon {
-  width: 48px;
+.logo-img {
   height: 48px;
   margin-bottom: 8px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #6239F6, #297AF2);
-  color: white;
-  font-size: 28px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .auth-logo h1 {

@@ -39,7 +39,7 @@
     <div class="card-time-row">
       <span class="card-time"><i class="bi bi-calendar3"></i> {{ formatDate(task.created_at) }}</span>
       <div class="time-right">
-        <span v-if="task.due_date" class="due-date" :class="{ 'due-overdue': isOverdue(task.due_date) }">
+        <span v-if="task.due_date && !((task.progress ?? 0) >= 100 && task.completed_at)" class="due-date" :class="{ 'due-overdue': isOverdue(task.due_date) }">
           <i :class="isOverdue(task.due_date) ? 'bi bi-exclamation-triangle-fill' : 'bi bi-calendar-check'"></i>
           {{ formatDueDate(task.due_date) }}
         </span>

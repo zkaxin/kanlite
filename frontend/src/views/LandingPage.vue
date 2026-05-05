@@ -44,6 +44,7 @@
     <transition name="landing-fade" mode="out-in">
       <LandingV1 v-if="currentVersion === 'v1'" key="v1" />
       <LandingV2 v-else-if="currentVersion === 'v2'" key="v2" />
+      <LandingV3 v-else-if="currentVersion === 'v3'" key="v3" />
     </transition>
   </div>
 </template>
@@ -53,16 +54,18 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import LandingV1 from '../components/LandingV1.vue'
 import LandingV2 from '../components/LandingV2.vue'
+import LandingV3 from '../components/LandingV3.vue'
 
 const router = useRouter()
 
-const currentVersion = ref('v2')
+const currentVersion = ref('v3')
 const showDropdown = ref(false)
 const switcherRef = ref(null)
 
 const versions = [
-  { key: 'v2', label: 'v2 Sprint 迭代' },
-  { key: 'v1', label: 'v1 基础看板' }
+  { key: 'v3', label: 'v0.16.0 一人一库' },
+  { key: 'v2', label: 'v0.7.0 Sprint 迭代' },
+  { key: 'v1', label: 'v0.2.0 基础看板' }
 ]
 
 const currentLabel = computed(() => {

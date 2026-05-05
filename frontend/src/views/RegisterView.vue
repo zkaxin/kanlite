@@ -2,8 +2,8 @@
   <div class="auth-page">
     <div class="auth-card">
       <div class="auth-logo">
-        <div class="logo-icon">K</div>
-        <h1>KanLite</h1>
+        <img src="/kanlite-logo.png" alt="KanLite" class="logo-img" />
+        <!-- <h1>KanLite</h1> -->
         <p class="auth-subtitle">创建您的账户</p>
       </div>
 
@@ -25,9 +25,9 @@
           <input
             v-model="password"
             type="password"
-            placeholder="至少6位"
+            placeholder="至少8位，含大小写字母+数字"
             required
-            minlength="6"
+            minlength="8"
             autocomplete="new-password"
           />
         </div>
@@ -146,8 +146,8 @@ function startTimer() {
 async function handleSendCode() {
   errorMsg.value = ''
 
-  if (password.value.length < 6) {
-    errorMsg.value = '密码至少6位'
+  if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(password.value)) {
+    errorMsg.value = '密码至少8位，需包含大小写字母和数字'
     return
   }
   if (password.value !== confirmPassword.value) {

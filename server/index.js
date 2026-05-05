@@ -271,8 +271,8 @@ app.post('/auth/register', createRateLimitMiddleware(sendCodeLimiter), async (re
     if (!email || !isValidEmail(email)) {
       return res.status(400).json({ success: false, error: '邮箱格式无效' })
     }
-    if (!password || password.length < 6) {
-      return res.status(400).json({ success: false, error: '密码至少6位' })
+    if (!password || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(password)) {
+      return res.status(400).json({ success: false, error: '密码至少8位，需包含大小写字母和数字' })
     }
 
     // 检查是否已注册
@@ -343,7 +343,7 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     // ✅ 验证成功，创建用户
     const userId = genId()
     const now = new Date().toISOString()
-    const passwordHash = await bcrypt.hash(password, 12)
+    const passwordHash = await bcrypt.hash(password, 10)
 
     globalDb.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at)
@@ -609,8 +609,8 @@ app.put('/api/user/password', (req, res) => {
     return res.status(400).json({ success: false, message: '验证码为6位数字' })
   }
 
-  if (new_password.length < 6) {
-    return res.status(400).json({ success: false, message: '新密码长度不能少于 6 个字符' })
+  if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(new_password)) {
+    return res.status(400).json({ success: false, message: '新密码至少8位，需包含大小写字母和数字' })
   }
 
   // 查询用户
@@ -655,7 +655,7 @@ app.put('/api/user/password', (req, res) => {
   }
 
   // 验证成功，更新密码
-  const newHash = bcrypt.hashSync(new_password, 12)
+  const newHash = bcrypt.hashSync(new_password, 10)
   req.globalDb.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
     newHash, new Date().toISOString(), req.userId
   )
