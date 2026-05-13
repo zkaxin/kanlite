@@ -423,7 +423,7 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
     }
 
     // 签发 token
-    const userData = { id: user.id, email: user.email, display_name: user.display_name }
+    const userData = { id: user.id, email: user.email, display_name: user.display_name, avatar_url: user.avatar_url }
     const accessToken = signAccessToken(userData)
     const refreshToken = storeRefreshToken(user.id)
 
@@ -486,7 +486,7 @@ app.get('/auth/google/callback',
   (req, res) => {
     const user = req.user
     // 签发 JWT
-    const userData = { id: user.id, email: user.email, display_name: user.display_name }
+    const userData = { id: user.id, email: user.email, display_name: user.display_name, avatar_url: user.avatar_url }
     const accessToken = signAccessToken(userData)
     const refreshToken = storeRefreshToken(user.id)
 

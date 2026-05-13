@@ -66,7 +66,7 @@ export function verifyRefreshToken(token) {
     throw new Error('刷新令牌已过期，请重新登录')
   }
 
-  const user = db.prepare('SELECT id, email, display_name, db_key_salt, db_key_server FROM users WHERE id = ?').get(record.user_id)
+  const user = db.prepare('SELECT id, email, display_name, avatar_url, db_key_salt, db_key_server FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
 
   const newAccessToken = signAccessToken(user)
