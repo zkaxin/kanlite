@@ -1,5 +1,5 @@
 <template>
-  <div class="task-card" :class="[`priority-border-${task.priority}`, { 'task-completed': (task.progress ?? 0) >= 100 }]" @click="handleCardClick">
+  <div class="task-card" :class="{ 'task-completed': (task.progress ?? 0) >= 100 }" @click="handleCardClick">
     <!-- 标题 -->
     <div class="card-title" :class="{ 'title-completed': (task.progress ?? 0) >= 100 }">{{ task.title }}</div>
 
@@ -123,10 +123,6 @@ const isOverdue = (dateStr) => {
   -webkit-user-drag: element;
 }
 
-.task-card.priority-border-high   { border-left-color: var(--priority-high); }
-.task-card.priority-border-medium { border-left-color: var(--priority-medium); }
-.task-card.priority-border-low    { border-left-color: var(--priority-low); }
-
 .task-card.task-completed {
   opacity: 0.85;
 }
@@ -242,18 +238,18 @@ const isOverdue = (dateStr) => {
 }
 
 .priority-high {
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--priority-high);
+  background: #FEE2E2;
+  color: #EF4444;
 }
 
 .priority-medium {
-  background: rgba(245, 158, 11, 0.1);
-  color: var(--priority-medium);
+  background: #FEF3C7;
+  color: #F59E0B;
 }
 
 .priority-low {
-  background: rgba(157, 158, 169, 0.12);
-  color: var(--priority-low);
+  background: #EFF6FF;
+  color: #3B82F6;
 }
 
 .footer-tag {

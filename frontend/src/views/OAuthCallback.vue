@@ -23,8 +23,22 @@ onMounted(() => {
     const userStr = route.query.user
 
     if (token && userStr) {
-      const userData = JSON.parse(decodeURIComponent(userStr))
+      const callbackData = JSON.parse(decodeURIComponent(userStr))
+
+      // 兼容新旧数据格式
+      // 新格式: { access_token, user, db_key_server }
+      // 旧格式: { id, email, display_name, ... }
+      const isOldFormat = callbackData && !callbackData.access_token && callbackData.id
+      const userData = isOldFormat ? callbackData : callbackData.user || callbackData
+      const dbKeyServer = isOldFormat ? null : callbackData.db_key_server
+
       auth.setAuth(token, userData)
+
+      // 存储 db_key_server（OAuth 用户需要用此密钥解密数据库）
+      if (dbKeyServer) {
+        auth.setDbKey(dbKeyServer)
+      }
+
       statusMsg.value = '登录成功，正在跳转...'
       const redirect = route.query.redirect || '/kanban'
       router.push(redirect)

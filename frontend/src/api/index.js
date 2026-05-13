@@ -13,11 +13,15 @@ export const authHttp = axios.create({
   withCredentials: true  // 携带 cookie（refresh_token）
 })
 
-// 请求拦截器：自动携带 Bearer token
+// 请求拦截器：自动携带 Bearer token + X-DB-Key
 http.interceptors.request.use(cfg => {
   const token = getTokenFromStore()
   if (token) {
     cfg.headers.Authorization = `Bearer ${token}`
+  }
+  const dbKey = getDbKeyFromStore()
+  if (dbKey) {
+    cfg.headers['X-DB-Key'] = dbKey
   }
   return cfg
 })
@@ -72,6 +76,15 @@ async function getAuthStore() {
 function getTokenFromStore() {
   try {
     return sessionStorage.getItem('kanlite_token')
+  } catch {
+    return null
+  }
+}
+
+// 从 sessionStorage 同步读取 db_key（避免循环依赖）
+function getDbKeyFromStore() {
+  try {
+    return sessionStorage.getItem('kanlite_db_key')
   } catch {
     return null
   }

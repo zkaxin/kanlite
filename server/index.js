@@ -13,8 +13,10 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 dotenv.config()
 
 // 导入数据库工厂（一人一库）
-import { getGlobalDb, getUserDb, closeAll, initNewUserDb } from './db-factory.js'
+import { getGlobalDb, getUserDb, closeAll, initNewUserDb, evictUserCache } from './db-factory.js'
 
+// 导入密钥工具函数
+import { deriveKey, generateSalt, generateDbKey } from './helpers/db-key.js'
 // 导入自定义模块
 import {
   SlidingWindowLimiter,
@@ -133,7 +135,15 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
           UPDATE users SET avatar_url = COALESCE(?, avatar_url), updated_at = ?
           WHERE id = ?
         `).run(avatarUrl, new Date().toISOString(), user.id)
-        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
+
+        // 确保已有 db_key_server（旧 OAuth 用户可能没有）
+        if (!user.db_key_server) {
+          const serverKey = generateDbKey()
+          db.prepare('UPDATE users SET db_key_server = ? WHERE id = ?').run(serverKey, user.id)
+          user.db_key_server = serverKey
+        }
+
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
         return done(null, user)
       }
 
@@ -147,22 +157,32 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
           email_verified = 1, updated_at = ?
           WHERE id = ?
         `).run(googleId, avatarUrl, new Date().toISOString(), user.id)
-        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
+
+        // 确保已有 db_key_server
+        if (!user.db_key_server) {
+          const serverKey = generateDbKey()
+          db.prepare('UPDATE users SET db_key_server = ? WHERE id = ?').run(serverKey, user.id)
+          user.db_key_server = serverKey
+        }
+
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
         return done(null, user)
       }
 
       // 全新用户，创建
       const userId = genId()
       const now = new Date().toISOString()
+      const serverDbKey = generateDbKey()  // OAuth 用户的 db_key
+
       db.prepare(`
-        INSERT INTO users (id, email, display_name, avatar_url, provider, google_id, email_verified, created_at)
-        VALUES (?, ?, ?, ?, 'google', ?, 1, ?)
-      `).run(userId, email, displayName, avatarUrl, googleId, now)
+        INSERT INTO users (id, email, display_name, avatar_url, provider, google_id, email_verified, created_at, db_key_server)
+        VALUES (?, ?, ?, ?, 'google', ?, 1, ?, ?)
+      `).run(userId, email, displayName, avatarUrl, googleId, now, serverDbKey)
 
-      // 初始化用户库（含默认项目）
-      initNewUserDb(userId)
+      // 初始化用户库（含默认项目），OAuth 用户直接用加密库创建
+      initNewUserDb(userId, serverDbKey)
 
-      user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google' }
+      user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google', db_key_server: serverDbKey }
       return done(null, user)
     } catch (err) {
       return done(err, null)
@@ -345,16 +365,21 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     const now = new Date().toISOString()
     const passwordHash = await bcrypt.hash(password, 10)
 
+    // 生成 db_key_salt（用于前端 PBKDF2 派生 db_key）
+    const dbKeySalt = generateSalt()
+
     globalDb.prepare(`
-      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at)
-      VALUES (?, ?, ?, ?, 'email', 1, ?)
-    `).run(userId, email, passwordHash, email.split('@')[0], now)
+      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at, db_key_salt)
+      VALUES (?, ?, ?, ?, 'email', 1, ?, ?)
+    `).run(userId, email, passwordHash, email.split('@')[0], now, dbKeySalt)
 
     // 标记验证码已用
     globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
 
     // 初始化用户库（含默认项目）
-    initNewUserDb(userId)
+    // 用原始密码派生 db_key，直接创建加密库（前后端 PBKDF2 对称）
+    const initialDbKey = deriveKey(password, dbKeySalt)
+    initNewUserDb(userId, initialDbKey)
 
     // 签发 token
     const user = { id: userId, email, display_name: email.split('@')[0] }
@@ -366,7 +391,7 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
 
     res.json({
       success: true,
-      data: { access_token: accessToken, user }
+      data: { access_token: accessToken, user, db_key_salt: dbKeySalt }
     })
   } catch (err) {
     res.status(400).json({ success: false, error: err.message })
@@ -406,7 +431,11 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
 
     res.json({
       success: true,
-      data: { access_token: accessToken, user: userData }
+      data: {
+        access_token: accessToken,
+        user: userData,
+        db_key_salt: user.db_key_salt  // 前端用于 PBKDF2 派生 db_key
+      }
     })
   } catch (err) {
     res.status(500).json({ success: false, error: err.message })
@@ -464,9 +493,16 @@ app.get('/auth/google/callback',
     // 设置 httpOnly cookie
     res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
 
+    // 构建回调参数
+    const callbackData = {
+      access_token: accessToken,
+      user: userData,
+      db_key_server: user.db_key_server
+    }
+
     // 重定向到前端 OAuth 回调页面
     const redirectPath = req.query.state || '/kanban'
-    const redirectUrl = `${FRONTEND_URL}/oauth/callback?access_token=${accessToken}&user=${encodeURIComponent(JSON.stringify(userData))}&redirect=${encodeURIComponent(redirectPath)}`
+    const redirectUrl = `${FRONTEND_URL}/oauth/callback?access_token=${accessToken}&user=${encodeURIComponent(JSON.stringify(callbackData))}&redirect=${encodeURIComponent(redirectPath)}`
     res.redirect(redirectUrl)
   }
 )
@@ -663,7 +699,34 @@ app.put('/api/user/password', (req, res) => {
   // 标记验证码已用
   req.globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
 
-  res.json({ success: true, message: '密码修改成功' })
+  // 重新加密用户数据库：用新密码派生新 db_key，PRAGMA rekey
+  const newSalt = generateSalt()
+  const newDbKey = deriveKey(new_password, newSalt)
+
+  const userDb = req.userDb  // 当前用旧密钥打开的连接
+  // 检测当前数据库是否已加密（有 db_key_salt 说明是加密库）
+  const currentUser = req.globalDb.prepare('SELECT db_key_salt FROM users WHERE id = ?').get(req.userId)
+
+  if (currentUser.db_key_salt) {
+    // 已加密的数据库 → PRAGMA rekey
+    userDb.pragma(`rekey="${newDbKey}"`)
+  } else {
+    // 明文库 → 首次加密（PRAGMA key + SQLCipher 迁移）
+    // 由于明文库连接已打开，需要通过迁移方式处理
+    // 但这个场景较少（旧用户首次改密码），先标记 salt 让下次登录时自动迁移
+  }
+
+  // 更新 db_key_salt（前端刷新后需要用新密码 + 新 salt 重新派生）
+  req.globalDb.prepare('UPDATE users SET db_key_salt = ? WHERE id = ?').run(newSalt, req.userId)
+
+  // 清除该用户的 LRU 缓存（rekey 后旧缓存失效，下次请求需用新密钥重建连接）
+  evictUserCache(req.userId)
+
+  res.json({
+    success: true,
+    message: '密码修改成功',
+    data: { db_key_salt: newSalt }  // 前端需要用新 salt 重新派生 db_key
+  })
 })
 
 // ==================== 项目接口（一人一库：去掉 WHERE creator_id，库即用户）====================

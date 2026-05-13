@@ -55,7 +55,8 @@ function generateNickname(email) {
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: null,       // access_token（内存，页面刷新丢失）
-    user: null,         // 当前用户信息 { id, email, display_name }
+    user: null,        // 当前用户信息 { id, email, display_name }
+    dbKey: null,       // 用户数据库解密密钥（仅存内存 + sessionStorage）
     initialized: false,   // 是否已尝试从 /auth/me 恢复会话
     _restorePromise: null // 缓存恢复会话的 promise，防止并发重复调用
   }),
@@ -102,9 +103,16 @@ export const useAuthStore = defineStore('auth', {
     setAuth(token, user) {
       this.token = token
       this.user = user
-      // 如果 display_name 是纯数字（邮箱前缀），补充昵称信息
       try { sessionStorage.setItem('kanlite_token', token) } catch {}
       try { sessionStorage.setItem('kanlite_user', JSON.stringify(user)) } catch{}
+    },
+
+    /**
+     * 单独设置 db_key（登录后派生完成时调用）
+     */
+    setDbKey(dbKey) {
+      this.dbKey = dbKey
+      try { sessionStorage.setItem('kanlite_db_key', dbKey) } catch {}
     },
 
     /**
@@ -113,8 +121,10 @@ export const useAuthStore = defineStore('auth', {
     clearAuth() {
       this.token = null
       this.user = null
+      this.dbKey = null
       try { sessionStorage.removeItem('kanlite_token') } catch {}
       try { sessionStorage.removeItem('kanlite_user') } catch {}
+      try { sessionStorage.removeItem('kanlite_db_key') } catch {}
     },
 
     /**
@@ -146,6 +156,15 @@ export const useAuthStore = defineStore('auth', {
         const payload = response.data
         if (payload.success && payload.data) {
           this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
+
+          // 恢复 dbKey：优先从 sessionStorage 取（email 用户，dbKey 存在 sessionStorage）
+          const storedDbKey = (() => { try { return sessionStorage.getItem('kanlite_db_key') } catch { return null } })()
+          if (storedDbKey) {
+            this.dbKey = storedDbKey
+          } else if (payload.data.db_key_server) {
+            // OAuth 用户：服务端返回 db_key_server
+            this.setDbKey(payload.data.db_key_server)
+          }
         }
         return !!payload.success
       } catch (err) {

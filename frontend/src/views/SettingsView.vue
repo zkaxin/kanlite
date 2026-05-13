@@ -227,6 +227,19 @@ const router = useRouter()
 const auth = useAuthStore()
 const toast = ref(null)
 
+/** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
+async function deriveDbKey(password, salt) {
+  const enc = new TextEncoder()
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
+  )
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    keyMaterial, 256
+  )
+  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
 const loaded = ref(false)
 const user = ref({})
 const profileLoading = ref(false)
@@ -516,11 +529,18 @@ async function changePassword() {
   }
 
   try {
-    await userApi.changePassword({
+    const result = await userApi.changePassword({
       code: pwd.code,
       new_password: pwd.new_password
     })
-    toast.value?.show('密码修改成功，请重新登录', 'success')
+    toast.value?.show('密码修改成功', 'success')
+
+    // 用新密码 + 新 salt 派生新的 db_key（服务端返回新的 db_key_salt）
+    if (result.data?.db_key_salt) {
+      const dbKey = await deriveDbKey(pwd.new_password, result.data.db_key_salt)
+      auth.setDbKey(dbKey)
+    }
+
     setTimeout(() => { location.reload() }, 1500)
   } catch (err) {
     const msg = err.response?.data?.message || err.message || '修改失败'

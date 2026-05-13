@@ -66,12 +66,17 @@ export function verifyRefreshToken(token) {
     throw new Error('刷新令牌已过期，请重新登录')
   }
 
-  const user = db.prepare('SELECT id, email, display_name FROM users WHERE id = ?').get(record.user_id)
+  const user = db.prepare('SELECT id, email, display_name, db_key_salt, db_key_server FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
 
   const newAccessToken = signAccessToken(user)
 
-  return { access_token: newAccessToken, user }
+  return {
+    access_token: newAccessToken,
+    user,
+    db_key_salt: user.db_key_salt,    // email 用户用于派生 db_key
+    db_key_server: user.db_key_server  // OAuth 用户的数据库密钥
+  }
 }
 
 /**
@@ -94,6 +99,7 @@ function parseExpiry(str) {
 /**
  * Express 中间件：JWT 鉴权
  * 注入 req.userId / req.userEmail / req.globalDb / req.userDb
+ * 从 X-DB-Key header 获取数据库解密密钥
  */
 export function authMiddleware(req, res, next) {
   const header = req.headers.authorization
@@ -105,7 +111,10 @@ export function authMiddleware(req, res, next) {
     req.userId = payload.sub
     req.userEmail = payload.email
     req.globalDb = getGlobalDb()
-    req.userDb = getUserDb(payload.sub)
+
+    // 从 X-DB-Key header 获取数据库密钥（前端 PBKDF2 派生或 OAuth db_key_server）
+    const dbKey = req.headers['x-db-key'] || null
+    req.userDb = getUserDb(payload.sub, dbKey)
     next()
   } catch (err) {
     res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })

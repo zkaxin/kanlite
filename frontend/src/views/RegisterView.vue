@@ -192,7 +192,13 @@ async function handleVerify() {
   loading.value = true
 
   try {
-    await auth.verifyEmail(email.value, password.value, code.value)
+    const result = await auth.verifyEmail(email.value, password.value, code.value)
+
+    // 注册成功后派生 db_key（服务端返回 db_key_salt）
+    if (result.db_key_salt) {
+      const dbKey = await deriveDbKey(password.value, result.db_key_salt)
+      auth.setDbKey(dbKey)
+    }
 
     router.push('/kanban')
   } catch (err) {
@@ -201,6 +207,19 @@ async function handleVerify() {
     loading.value = false
   }
   }
+
+/** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
+async function deriveDbKey(password, salt) {
+  const enc = new TextEncoder()
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
+  )
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    keyMaterial, 256
+  )
+  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
+}
 </script>
 
 <style scoped>
@@ -227,7 +246,6 @@ async function handleVerify() {
 }
 
 .logo-img {
-  width: 48px;
   height: 48px;
   margin-bottom: 8px;
 }

@@ -1,13 +1,17 @@
 /**
- * 数据库工厂 — 一人一库物理隔离
+ * 数据库工厂 — 一人一库物理隔离 + SQLCipher 加密
  *
  * 核心设计：
- * - global.db：认证数据（users / refresh_tokens / email_verify_codes）
- * - u_{userId}.db：业务数据（projects / tasks / sprints / comments）
+ * - global.db：认证数据（users / refresh_tokens / email_verify_codes）明文存储
+ * - u_{userId}.db：业务数据（projects / tasks / sprints / comments）AES-256 加密
+ *
+ * 密钥管理：
+ * - email 用户：前端 PBKDF2(password, db_key_salt) 派生 db_key，经 X-DB-Key header 传入
+ * - OAuth 用户：服务端生成随机 db_key 存入 users.db_key_server
  *
  * LRU 缓存最多持有 MAX_OPEN 个连接，淘汰时自动关闭。
  */
-import Database from 'better-sqlite3'
+import Database from 'better-sqlite3-multiple-ciphers'
 import path from 'path'
 import fs from 'fs'
 
@@ -22,7 +26,6 @@ const accessOrder = []
 
 function lruGet(key) {
   if (!cache.has(key)) return null
-  // 更新访问顺序
   const idx = accessOrder.indexOf(key)
   if (idx > -1) accessOrder.splice(idx, 1)
   accessOrder.push(key)
@@ -31,14 +34,12 @@ function lruGet(key) {
 
 function lruSet(key, db) {
   if (cache.has(key)) {
-    // 已存在，只更新顺序
     const idx = accessOrder.indexOf(key)
     if (idx > -1) accessOrder.splice(idx, 1)
     accessOrder.push(key)
     return
   }
   if (cache.size >= MAX_OPEN) {
-    // 淘汰最久未使用的连接
     const oldest = accessOrder.shift()
     const oldDb = cache.get(oldest)
     if (oldDb) {
@@ -50,30 +51,142 @@ function lruSet(key, db) {
   accessOrder.push(key)
 }
 
-/** 获取全局认证库 */
+/** 获取全局认证库（明文，不加密） */
 export function getGlobalDb() {
   return getDbByPath(GLOBAL_DB_PATH)
 }
 
-/** 根据 userId 获取用户库（自动创建） */
-export function getUserDb(userId) {
+/**
+ * 根据 userId 获取用户库（带加密支持）
+ * @param {string} userId  - 用户 ID
+ * @param {string|null} dbKey - 64 字符 hex 密钥；null 表示不加密（兼容明文旧库）
+ */
+export function getUserDb(userId, dbKey = null) {
   const dbPath = path.join(USERS_DIR, `u_${userId}.db`)
-  return getDbByPath(dbPath)
+
+  // 缓存键包含 key 前缀，不同密钥不共用同一连接
+  const cacheKey = dbKey ? `${userId}:${dbKey.slice(0, 8)}` : `${userId}:plain`
+  const cached = lruGet(cacheKey)
+  if (cached) return cached
+
+  // 确保目录存在
+  fs.mkdirSync(USERS_DIR, { recursive: true })
+
+  // 如果数据库文件已存在且是明文，且提供了 dbKey → 自动迁移
+  if (dbKey && fs.existsSync(dbPath) && !isDbEncrypted(dbPath)) {
+    console.log(`[db-factory] 检测到明文数据库，自动迁移: u_${userId}.db`)
+    migrateToEncrypted(dbPath, dbKey)
+    console.log(`[db-factory] ✅ 迁移完成: u_${userId}.db`)
+  }
+
+  const db = new Database(dbPath)
+  if (dbKey) {
+    db.pragma(`cipher='sqlcipher'`)
+    db.pragma(`key="${dbKey}"`)
+  }
+  db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
+
+  initUserSchema(db)
+
+  lruSet(cacheKey, db)
+  return db
 }
 
-/** 根据文件路径获取库（带缓存 + Schema 初始化） */
+/**
+ * 检测 SQLite 文件是否已加密
+ * 尝试不带密钥读取 sqlite_master 表，失败则为加密
+ */
+function isDbEncrypted(dbPath) {
+  if (!fs.existsSync(dbPath)) return false
+  try {
+    const testDb = new Database(dbPath, { readonly: true })
+    testDb.pragma('integrity_check')
+    testDb.close()
+    return false  // 明文，可以正常读取
+  } catch {
+    return true   // 加密，读取失败
+  }
+}
+
+/**
+ * 将明文数据库迁移为 SQLCipher 加密格式
+ * 迁移完成后旧文件保留为 .backup
+ */
+function migrateToEncrypted(dbPath, dbKey) {
+  const backupPath = dbPath + '.backup'
+  const newPath = dbPath + '.new'
+
+  // 如果已有 .backup，说明之前迁移过，直接跳过
+  if (fs.existsSync(backupPath) && !fs.existsSync(dbPath + '.new')) {
+    return
+  }
+
+  // 1. 明文打开旧数据库
+  const oldDb = new Database(dbPath)
+
+  // 2. 创建新加密数据库
+  const newDb = new Database(newPath)
+  newDb.pragma(`cipher='sqlcipher'`)
+  newDb.pragma(`key="${dbKey}"`)
+  newDb.pragma('journal_mode = WAL')
+  newDb.pragma('foreign_keys = OFF') // 迁移期间关闭外键约束
+
+  // 3. 复制表结构 + 数据（按依赖顺序：先父表，再子表）
+  const tables = ['_meta', 'projects', 'sprints', 'tasks', 'comments']
+  for (const tableName of tables) {
+    const meta = oldDb.prepare(
+      `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`
+    ).get(tableName)
+    if (!meta) continue
+
+    // 创建表结构
+    newDb.exec(meta.sql)
+
+    // 复制数据
+    const rows = oldDb.prepare(`SELECT * FROM ${tableName}`).all()
+    if (rows.length === 0) continue
+
+    const cols = Object.keys(rows[0])
+    const placeholders = cols.map(() => '?').join(',')
+    const insertStmt = newDb.prepare(
+      `INSERT OR IGNORE INTO ${tableName} (${cols.join(',')}) VALUES (${placeholders})`
+    )
+    const insertMany = newDb.transaction((allRows) => {
+      for (const row of allRows) insertStmt.run(Object.values(row))
+    })
+    insertMany(rows)
+  }
+
+  // 复制索引
+  const indexes = oldDb.prepare(
+    `SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL`
+  ).all()
+  for (const idx of indexes) {
+    try { newDb.exec(idx.sql) } catch {}
+  }
+
+  // 4. 关闭两个数据库
+  oldDb.close()
+  newDb.pragma('foreign_keys = ON')
+  newDb.close()
+
+  // 5. 替换文件
+  fs.renameSync(dbPath, backupPath)
+  fs.renameSync(newPath, dbPath)
+}
+
+/** 根据文件路径获取库（仅用于 global.db，不加密） */
 export function getDbByPath(dbPath) {
   const cached = lruGet(dbPath)
   if (cached) return cached
 
-  // 确保目录存在
   fs.mkdirSync(path.dirname(dbPath), { recursive: true })
 
   const db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
 
-  // 根据路径类型初始化 Schema
   if (dbPath === GLOBAL_DB_PATH || path.basename(dbPath) === 'global.db') {
     initGlobalSchema(db)
   } else {
@@ -86,29 +199,53 @@ export function getDbByPath(dbPath) {
 
 /** 关闭所有连接（用于优雅退出） */
 export function closeAll() {
-  for (const [key, db] of cache) {
+  for (const [, db] of cache) {
     try { db.close() } catch {}
   }
   cache.clear()
   accessOrder.length = 0
 }
 
-/** 全局库 Schema（认证相关） */
+/**
+ * 清除指定用户的所有缓存连接（用于密码修改后刷新密钥）
+ * @param {string} userId - 用户 ID
+ */
+export function evictUserCache(userId) {
+  const keysToDelete = []
+  for (const key of cache.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      keysToDelete.push(key)
+    }
+  }
+  for (const key of keysToDelete) {
+    const db = cache.get(key)
+    if (db) {
+      try { db.close() } catch {}
+    }
+    cache.delete(key)
+    const idx = accessOrder.indexOf(key)
+    if (idx > -1) accessOrder.splice(idx, 1)
+  }
+}
+
+/** 全局库 Schema（认证相关，明文存储） */
 function initGlobalSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT);
 
     CREATE TABLE IF NOT EXISTS users (
-      id            TEXT PRIMARY KEY,
-      email         TEXT UNIQUE NOT NULL,
-      password_hash TEXT,
-      display_name  TEXT,
-      avatar_url    TEXT,
-      provider      TEXT DEFAULT 'email',
-      google_id     TEXT UNIQUE,
-      email_verified INTEGER DEFAULT 0,
-      created_at    TEXT NOT NULL,
-      updated_at    TEXT
+      id               TEXT PRIMARY KEY,
+      email            TEXT UNIQUE NOT NULL,
+      password_hash    TEXT,
+      display_name     TEXT,
+      avatar_url       TEXT,
+      provider         TEXT DEFAULT 'email',
+      google_id        TEXT UNIQUE,
+      email_verified   INTEGER DEFAULT 0,
+      created_at       TEXT NOT NULL,
+      updated_at       TEXT,
+      db_key_salt      TEXT,
+      db_key_server    TEXT
     );
 
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -132,9 +269,18 @@ function initGlobalSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_email_verify_codes_email ON email_verify_codes(email);
     CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
   `)
+
+  // 自动补齐新字段（旧 global.db 升级兼容）
+  const cols = db.prepare(`PRAGMA table_info(users)`).all().map(c => c.name)
+  if (!cols.includes('db_key_salt')) {
+    db.exec(`ALTER TABLE users ADD COLUMN db_key_salt TEXT`)
+  }
+  if (!cols.includes('db_key_server')) {
+    db.exec(`ALTER TABLE users ADD COLUMN db_key_server TEXT`)
+  }
 }
 
-/** 用户库 Schema（业务数据） */
+/** 用户库 Schema（业务数据，加密存储） */
 function initUserSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT);
@@ -194,11 +340,11 @@ function initUserSchema(db) {
 /**
  * 为新用户初始化用户库并创建默认项目
  * @param {string} userId
+ * @param {string|null} dbKey - 加密密钥（新用户直接用加密库创建）
  */
-export function initNewUserDb(userId) {
-  const userDb = getUserDb(userId)
+export function initNewUserDb(userId, dbKey = null) {
+  const userDb = getUserDb(userId, dbKey)
 
-  // 检查是否已有项目
   const count = userDb.prepare('SELECT COUNT(*) as cnt FROM projects').get().cnt
   if (count === 0) {
     const now = new Date().toISOString()
@@ -210,19 +356,15 @@ export function initNewUserDb(userId) {
       { id: 'col_done',   label: '已完成', color: '#10B981', sort_order: 4 }
     ]
 
-    const projectId = (() => {
+    const genId = () => {
       const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
       let id = ''
       for (let i = 0; i < 6; i++) id += CHARS[Math.floor(Math.random() * CHARS.length)]
       return id
-    })()
+    }
 
-    const sprintId = (() => {
-      const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-      let id = ''
-      for (let i = 0; i < 6; i++) id += CHARS[Math.floor(Math.random() * CHARS.length)]
-      return id
-    })()
+    const projectId = genId()
+    const sprintId = genId()
 
     userDb.prepare(`
       INSERT INTO projects (id, name, sort_order, columns, next_column_num, creator_id, created_at)
@@ -232,7 +374,7 @@ export function initNewUserDb(userId) {
     userDb.prepare(`
       INSERT INTO sprints (id, project_id, name, end_date, goal, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(sprintId, projectId, 'Sprint-260429', '', now)
+    `).run(sprintId, projectId, 'Sprint-260429', now.split('T')[0], '', now)
   }
 
   return userDb

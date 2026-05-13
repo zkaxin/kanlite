@@ -739,6 +739,35 @@ const formatComment = (text) => {
   color: var(--text-muted);
 }
 
+/* ---- 优先级下拉框美化 ---- */
+select.form-ctrl {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%239D9EA9' d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 32px;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
+}
+
+select.form-ctrl:hover {
+  border-color: var(--accent);
+  background-color: #fff;
+}
+
+select.form-ctrl:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background-color: #fff;
+}
+
+select.form-ctrl option {
+  padding: 8px 12px;
+  font-size: 13.5px;
+}
+
 /* ---- 日期选择器 ---- */
 .date-input-wrapper {
   position: relative;

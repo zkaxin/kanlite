@@ -7,6 +7,36 @@
 
 ---
 
+## [0.18.0] - 2026-05-13  🔒 重大更新
+
+### 新增
+
+- **用户数据库加密（SQLCipher）**：基于 better-sqlite3-multiple-ciphers 实现 AES-256 加密，每个用户数据库独立加密存储，物理隔离 + 传输安全双重保障
+- **密钥管理双路径**：
+  - **邮箱用户**：注册时生成随机 `db_key_salt`，前端通过 Web Crypto PBKDF2（10000 次 SHA-256）从密码派生 `db_key`，经 `X-DB-Key` HTTP header 传入后端
+  - **OAuth 用户**：服务端生成随机 `db_key`（`db_key_server`），通过 OAuth 回调安全传递至前端
+- **db-key.js 工具模块**：新增 `server/helpers/db-key.js`，提供 `deriveKey`、`generateSalt`、`generateDbKey`、`encryptDbKey`、`decryptDbKey` 五个密钥管理函数
+- **X-DB-Key 请求头**：所有已认证 API 请求自动携带数据库解密密钥，axios 请求拦截器统一注入
+- **明文→加密自动迁移**：`getUserDb()` 检测到未加密旧库时，自动以 `PRAGMA rekey` 加密，无需手动干预
+- **evictUserCache()**：LRU 缓存驱逐函数，密码修改后清除旧密钥缓存防止数据访问异常
+
+### 变更
+
+- **better-sqlite3 → better-sqlite3-multiple-ciphers**：数据库驱动替换为支持 SQLCipher 加密的版本
+- **db-factory.js 重构**：`getUserDb()` 新增 `dbKey` 参数，缓存键包含密钥前缀；新增明文检测 + 自动迁移逻辑；新增 `isDbEncrypted()` 辅助函数
+- **Auth 中间件**：`authMiddleware` 从 `X-DB-Key` header 读取密钥；`verifyRefreshToken` 返回 `db_key_salt` / `db_key_server` 供前端恢复密钥
+- **Auth Store (Pinia)**：新增 `dbKey` state + `setDbKey()` / `clearAuth()` 清理逻辑，密钥存入 sessionStorage 实现页面刷新恢复
+- **登录/注册/OAuth/改密全链路**：四个认证入口均完成密钥派生与注入闭环
+- **密码修改后加密密钥轮换**：`PRAGMA rekey` 重新加密数据库 + 生成新 salt + 前端同步派生新密钥，无需重新登录
+
+### 优化
+
+- **TaskCard 优先级样式**：移除左侧彩色边框（`priority-border-*`），优先级改为标签背景色展示（红/黄/蓝），视觉更清晰
+- **TaskModal 优先级下拉框**：自定义 select 样式（圆角、hover、focus 态），统一样式语言
+- **RegisterView Logo**：移除固定宽度，仅保留高度约束，自适应显示
+
+---
+
 ## [0.17.0] - 2026-05-05
 
 ### 新增

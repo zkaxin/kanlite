@@ -72,12 +72,36 @@ const password = ref('')
 const errorMsg = ref('')
 const loading = ref(false)
 
+/** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
+async function deriveDbKey(password, salt) {
+  const enc = new TextEncoder()
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
+  )
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    keyMaterial, 256
+  )
+  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
 async function handleLogin() {
   errorMsg.value = ''
   loading.value = true
 
   try {
-    await auth.login(email.value, password.value)
+    // 先调登录，获取 db_key_salt
+    const result = await auth.login(email.value, password.value)
+
+    // 如果返回了 db_key_salt（email 用户），派生 db_key 存入 store
+    if (result.db_key_salt) {
+      const dbKey = await deriveDbKey(password.value, result.db_key_salt)
+      auth.setDbKey(dbKey)
+    } else if (result.db_key_server) {
+      // OAuth 用户（不应从登录页进来，兜底处理）
+      auth.setDbKey(result.db_key_server)
+    }
+
     await router.push('/kanban')
   } catch (err) {
     const msg = err.response?.data?.error || err.response?.data?.message || err.message || '登录失败'
