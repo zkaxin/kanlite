@@ -28,10 +28,9 @@
     </div>
 
     <!-- 优先级 -->
-    <div class="card-tags">
-      <span class="priority-badge" :class="`priority-${task.priority}`">
-        <i :class="priorityIcon[task.priority]"></i>
-        {{ priorityMap[task.priority] }}
+    <div v-if="task.priority" class="card-tags">
+      <span class="priority-badge" :class="`priority-${task.priority.toLowerCase()}`">
+        {{ task.priority }}
       </span>
     </div>
 
@@ -71,13 +70,6 @@ const emit = defineEmits(['edit', 'delete'])
 const handleCardClick = () => {
   if (window.__kanban_dragging) return
   emit('edit', props.task)
-}
-
-const priorityMap = { high: '高', medium: '中', low: '低' }
-const priorityIcon = {
-  high: 'bi bi-exclamation-circle-fill',
-  medium: 'bi bi-dash-circle-fill',
-  low: 'bi bi-arrow-down-circle'
 }
 
 const formatDate = (dt) => {
@@ -237,19 +229,24 @@ const isOverdue = (dateStr) => {
   border-radius: 20px;
 }
 
-.priority-high {
+.priority-p0 {
+  background: #FEE2E2;
+  color: #DC2626;
+}
+
+.priority-p1 {
   background: #FEE2E2;
   color: #EF4444;
 }
 
-.priority-medium {
+.priority-p2 {
   background: #FEF3C7;
   color: #F59E0B;
 }
 
-.priority-low {
-  background: #EFF6FF;
-  color: #3B82F6;
+.priority-p3 {
+  background: #F0FDF4;
+  color: #22C55E;
 }
 
 .footer-tag {

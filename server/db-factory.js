@@ -302,7 +302,7 @@ function initUserSchema(db) {
       title         TEXT NOT NULL,
       desc          TEXT DEFAULT '',
       status        TEXT NOT NULL,
-      priority      TEXT DEFAULT 'medium',
+      priority      TEXT DEFAULT '',
       progress      INTEGER DEFAULT 0,
       completed_at  TEXT,
       due_date      TEXT,
@@ -342,6 +342,17 @@ function initUserSchema(db) {
   if (!commentsCols.includes('user_id')) {
     db.exec('ALTER TABLE comments ADD COLUMN user_id TEXT')
     // 旧评论 user_id 为 NULL，API 层 fallback 到 req.user
+  }
+
+  // 迁移：优先级值从 high/medium/low 转换为 P1/P2/P3（v0.18.2）
+  const priorityMigrated = db.prepare("SELECT value FROM _meta WHERE key = '_priority_migrated'").get()
+  if (!priorityMigrated) {
+    const changes = db.exec(`
+      UPDATE tasks SET priority = 'P1' WHERE priority = 'high';
+      UPDATE tasks SET priority = 'P2' WHERE priority = 'medium';
+      UPDATE tasks SET priority = 'P3' WHERE priority = 'low';
+    `)
+    db.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('_priority_migrated', '1')").run()
   }
 }
 

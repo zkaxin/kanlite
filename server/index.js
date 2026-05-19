@@ -990,7 +990,7 @@ app.post('/api/sprints', (req, res) => {
         `).run({
           id: genUniqueId(req.userDb), project_id, sprint_id: id,
           title: src.title, desc: src.desc || '', status: src.status,
-          priority: src.priority || 'medium', progress: 0, completed_at: null,
+          priority: src.priority || '', progress: 0, completed_at: null,
           sort_order: maxOrderResult.mo + 1, created_at: now
         })
       }
@@ -1075,7 +1075,7 @@ app.post('/api/tasks', (req, res) => {
   const task = {
     id, project_id, sprint_id: sprint_id || null,
     title: title.trim(), desc: desc || '', status: taskStatus,
-    priority: priority || 'medium', progress: taskProgress,
+    priority: priority || '', progress: taskProgress,
     completed_at: taskProgress >= 100 ? now : null,
     due_date: due_date || null, sort_order: maxOrderResult.mo + 1, created_at: now
   }

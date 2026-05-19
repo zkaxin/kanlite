@@ -64,6 +64,30 @@
                 </div>
               </div>
 
+              <!-- 功能图标行 -->
+              <div class="task-action-icons">
+                <button class="action-icon-btn" title="添加计划完成时间" @click="toggleDatePicker">
+                  <i class="bi bi-calendar-event"></i>
+                </button>
+                <button class="action-icon-btn" title="添加优先级" @click="priorityDropdownFrom='icon'; priorityDropdownVisible = !priorityDropdownVisible">
+                  <i class="bi bi-flag"></i>
+                </button>
+                <button class="action-icon-btn" title="添加标签">
+                  <i class="bi bi-tags"></i>
+                </button>
+                <button class="action-icon-btn" title="添加子任务项">
+                  <i class="bi bi-list-check"></i>
+                </button>
+                <!-- 日历弹出层（始终在 DOM 中，由 datePickerVisible 控制显隐） -->
+                <div v-if="datePickerVisible" class="calendar-dropdown calendar-dropdown-float">
+                  <div ref="calendarEl" class="vcal-container"></div>
+                </div>
+                <!-- 优先级下拉菜单（从图标弹出） -->
+                <div v-if="priorityDropdownVisible && priorityDropdownFrom === 'icon'" class="priority-dropdown-from-icon">
+                  <button v-for="p in ['P0','P1','P2','P3']" :key="p" class="priority-option" :class="'p'+p[1]" @click="selectPriority(p)">{{ p }}</button>
+                </div>
+              </div>
+
               <!-- 描述（blur 保存） -->
               <div class="form-group">
                 <label>描述</label>
@@ -79,11 +103,11 @@
                 </div>
               </div>
 
-              <!-- 计划完成时间 + 优先级（change 即时保存） -->
-              <div class="form-row">
-                <div class="form-group flex-1">
+              <!-- 计划完成时间 + 优先级（有值时同行展示） -->
+              <div class="form-row" v-if="form.due_date || form.priority">
+                <div class="form-group flex-1" v-if="form.due_date">
                   <label>计划完成时间</label>
-                  <div class="date-input-wrapper">
+                  <div class="date-input-wrapper field-row-hover" @mouseenter="hoveredField='due'" @mouseleave="hoveredField=null">
                     <input
                       :value="form.due_date"
                       type="text"
@@ -92,19 +116,22 @@
                       placeholder="请选择日期"
                       @click="toggleDatePicker"
                     />
-                    <i class="bi bi-calendar3 date-icon" @click="toggleDatePicker"></i>
-                    <div v-if="datePickerVisible" class="calendar-dropdown">
-                      <div ref="calendarEl" class="vcal-container"></div>
+                    <button v-show="hoveredField==='due'" class="field-clear-btn" @click="clearDueDate" title="清除"><i class="bi bi-x"></i></button>
+                    <div class="calendar-dropdown" v-if="datePickerVisible">
+                      <div class="vcal-container"></div>
                     </div>
                   </div>
                 </div>
-                <div class="form-group flex-1">
+                <div class="form-group flex-1" v-if="form.priority">
                   <label>优先级</label>
-                  <select v-model="form.priority" class="form-ctrl" @change="saveField('priority')">
-                    <option value="high">🔴 高</option>
-                    <option value="medium">🟡 中</option>
-                    <option value="low">⚪ 低</option>
-                  </select>
+                  <div class="priority-tag-wrapper field-row-hover" @mouseenter="hoveredField='priority'" @mouseleave="hoveredField=null">
+                    <div class="priority-tag" :class="'priority-' + form.priority.toLowerCase()" @click="priorityDropdownFrom='tag'; priorityDropdownVisible = !priorityDropdownVisible">{{ form.priority }}</div>
+                    <button v-show="hoveredField==='priority'" class="field-clear-btn" @click="clearPriority" title="清除"><i class="bi bi-x"></i></button>
+                    <!-- 优先级切换下拉（从标签弹出） -->
+                    <div v-if="priorityDropdownVisible && priorityDropdownFrom === 'tag'" class="priority-dropdown-inline">
+                      <button v-for="p in ['P0','P1','P2','P3']" :key="p" class="priority-option" :class="'p'+p[1]" @click="selectPriority(p)">{{ p }}</button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -261,10 +288,32 @@ const editLoading = ref(false)
 const deletingCommentId = ref(null)
 const hoveredCommentId = ref(null)
 const savingField = ref(null) // 当前正在保存的字段名
+const hoveredField = ref(null) // 当前悬浮的字段行
 
 // 日期选择器
 const datePickerVisible = ref(false)
 let calendarInstance = null
+
+// 优先级下拉
+const priorityDropdownVisible = ref(false)
+const priorityDropdownFrom = ref('icon') // 'icon' 或 'tag'
+const priorityOptions = ['P0', 'P1', 'P2', 'P3']
+
+const selectPriority = (level) => {
+  form.priority = level
+  priorityDropdownVisible.value = false
+  if (isEdit.value && props.task) {
+    saveField('priority')
+  }
+}
+
+const clearPriority = () => {
+  form.priority = ''
+  priorityDropdownVisible.value = false
+  if (isEdit.value && props.task) {
+    saveField('priority')
+  }
+}
 
 // 格式化日期为 YYYY-MM-DD
 const formatDate = (date) => {
@@ -305,35 +354,34 @@ const destroyCalendar = () => {
   }
 }
 
+const clearDueDate = () => {
+  form.due_date = ''
+  destroyCalendar()
+  datePickerVisible.value = false
+  if (isEdit.value && props.task) {
+    saveField('due_date')
+  }
+}
+
 const toggleDatePicker = async () => {
   datePickerVisible.value = !datePickerVisible.value
   if (datePickerVisible.value) {
     await nextTick()
     initCalendar()
-    // 智能定位：检查下方空间是否足够，不够则向上弹出
-    await nextTick()
-    const dropdown = document.querySelector('.task-modal .calendar-dropdown')
-    const wrapper = document.querySelector('.task-modal .date-input-wrapper')
-    if (dropdown && wrapper) {
-      const wrapperRect = wrapper.getBoundingClientRect()
-      const spaceBelow = window.innerHeight - wrapperRect.bottom - 20 // 留 20px 边距
-      const calendarHeight = 320 // 日历大约高度
-      if (spaceBelow < calendarHeight) {
-        dropdown.classList.add('calendar-up')
-      } else {
-        dropdown.classList.remove('calendar-up')
-      }
-    }
   } else {
     destroyCalendar()
   }
 }
 
-const closeDatePickerOutside = (e) => {
-  const wrapper = e.target.closest('.date-input-wrapper')
-  if (!wrapper) {
+const closeDropdownsOutside = (e) => {
+  const inDateInput = e.target.closest('.date-input-wrapper')
+  const inPriorityWrapper = e.target.closest('.priority-tag-wrapper')
+  const inCalendar = e.target.closest('.calendar-dropdown')
+  const inPriorityDropdown = e.target.closest('.priority-dropdown-from-icon, .priority-dropdown-inline')
+  if (!inDateInput && !inPriorityWrapper && !inCalendar && !inPriorityDropdown) {
     datePickerVisible.value = false
     destroyCalendar()
+    priorityDropdownVisible.value = false
   }
 }
 
@@ -341,7 +389,7 @@ const form = reactive({
   title: '',
   desc: '',
   status: 'todo',
-  priority: 'medium',
+  priority: '',
   progress: 0,
   due_date: ''
 })
@@ -362,7 +410,7 @@ watch(() => props.visible, async (val) => {
       form.title = ''
       form.desc = ''
       form.status = props.defaultStatus || 'todo'
-      form.priority = 'medium'
+      form.priority = ''
       form.progress = 0
       form.due_date = ''
     }
@@ -380,16 +428,16 @@ watch(() => props.visible, async (val) => {
     }
     await nextTick()
     titleInput.value?.focus()
-    document.addEventListener('click', closeDatePickerOutside)
+    document.addEventListener('mousedown', closeDropdownsOutside, true)
   } else {
     destroyCalendar()
-    document.removeEventListener('click', closeDatePickerOutside)
+    document.removeEventListener('mousedown', closeDropdownsOutside, true)
   }
 })
 
 onBeforeUnmount(() => {
   destroyCalendar()
-  document.removeEventListener('click', closeDatePickerOutside)
+  document.removeEventListener('mousedown', closeDropdownsOutside, true)
 })
 
 const handleClose = () => {
@@ -683,6 +731,129 @@ const formatComment = (text) => {
   margin-top: 0;
 }
 
+/* 标题下方功能图标行 */
+.task-action-icons {
+  display: flex;
+  gap: 4px;
+  margin-top: -8px;
+  position: relative;
+}
+
+.action-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #8892a4);
+  font-size: 15px;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+  position: relative;
+}
+
+.action-icon-btn::after {
+  content: attr(title);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  background: #1a1d23;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  border-radius: 4px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 10;
+}
+
+.action-icon-btn:hover {
+  background: var(--bg-hover, #eef0f5);
+  color: var(--primary, #6239F6);
+}
+
+.action-icon-btn:hover::after {
+  opacity: 1;
+}
+
+/* 优先级下拉菜单（从图标弹出） */
+.priority-dropdown-from-icon {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 32px;
+  z-index: 1000;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 1px 4px rgba(0, 0, 0, 0.06);
+  padding: 4px;
+  animation: calendarFadeIn 0.15s ease;
+  min-width: 100px;
+}
+
+/* 优先级下拉菜单（从标签弹出） */
+.priority-dropdown-inline {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1000;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 1px 4px rgba(0, 0, 0, 0.06);
+  padding: 4px;
+  animation: calendarFadeIn 0.15s ease;
+  min-width: 100px;
+}
+
+.priority-option {
+  display: block;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 0.1s;
+}
+
+.priority-option:hover {
+  background: #f5f6f8;
+}
+
+.priority-option.p0 { color: #e74c3c; }
+.priority-option.p1 { color: #f39c12; }
+.priority-option.p2 { color: #f1c40f; }
+.priority-option.p3 { color: #27ae60; }
+
+/* 优先级标签 */
+.priority-tag-wrapper {
+  position: relative;
+}
+
+.priority-tag {
+  display: block;
+  padding: 10px 36px 10px 13px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.priority-tag.priority-p0 { background: #fde8e8; color: #e74c3c; }
+.priority-tag.priority-p1 { background: #fef3e2; color: #f39c12; }
+.priority-tag.priority-p2 { background: #fef9e7; color: #d4a800; }
+.priority-tag.priority-p3 { background: #e8f8f0; color: #27ae60; }
+
 .title-input {
   width: 100%;
   font-size: 17px;
@@ -737,6 +908,35 @@ const formatComment = (text) => {
   transform: translateY(-50%);
   font-size: 12px;
   color: var(--accent);
+}
+
+.field-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary, #8892a4);
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.date-input-wrapper .field-clear-btn,
+.priority-tag-wrapper .field-clear-btn {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.field-clear-btn:hover {
+  background: #f0f1f3;
+  color: #e74c3c;
 }
 
 .form-ctrl {
@@ -834,6 +1034,14 @@ select.form-ctrl option {
   top: auto;
   bottom: calc(100% + 6px);
   animation-name: calendarFadeInUp;
+}
+
+/* 从功能图标行弹出的浮动日历 */
+.calendar-dropdown-float {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1000;
 }
 
 @keyframes calendarFadeIn {
