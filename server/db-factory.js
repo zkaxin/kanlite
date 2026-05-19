@@ -324,6 +324,7 @@ function initUserSchema(db) {
     CREATE TABLE IF NOT EXISTS comments (
       id          TEXT PRIMARY KEY,
       task_id     TEXT NOT NULL,
+      user_id     TEXT,
       content     TEXT NOT NULL,
       created_at  TEXT NOT NULL,
       updated_at  TEXT,
@@ -335,6 +336,13 @@ function initUserSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_sprints_project_id ON sprints(project_id);
     CREATE INDEX IF NOT EXISTS idx_comments_task_id ON comments(task_id);
   `)
+
+  // 迁移：comments 表新增 user_id 列（v0.19.0）
+  const commentsCols = db.prepare('PRAGMA table_info(comments)').all().map(c => c.name)
+  if (!commentsCols.includes('user_id')) {
+    db.exec('ALTER TABLE comments ADD COLUMN user_id TEXT')
+    // 旧评论 user_id 为 NULL，API 层 fallback 到 req.user
+  }
 }
 
 /**

@@ -246,10 +246,7 @@ const openProjectModal = (proj) => {
   projectModal.visible = true
 }
 
-const handleProjectSubmit = async (payload) => {
-  // 兼容新建（payload = { name, firstSprintEndDate }）和编辑（payload = { name }）
-  const name = typeof payload === 'string' ? payload : payload.name
-  const firstSprintEndDate = typeof payload === 'object' ? payload.firstSprintEndDate : null
+const handleProjectSubmit = async (name) => {
   try {
     if (projectModal.project) {
       // 编辑重命名
@@ -258,19 +255,9 @@ const handleProjectSubmit = async (payload) => {
       if (idx !== -1) projects.value[idx] = data.data
       toast.value?.show('项目已重命名', 'success')
     } else {
-      // 新建项目
+      // 新建项目（后端自动创建默认 Sprint）
       const { data } = await projectApi.create(name)
       projects.value.push(data.data)
-      // 自动创建首个 Sprint
-      if (firstSprintEndDate) {
-        await sprintApi.create({
-          project_id: data.data.id,
-          end_date: firstSprintEndDate,
-          goal: '',
-          name: '',
-          copy_incomplete: false
-        })
-      }
       await selectProject(data.data.id)
       toast.value?.show('项目创建成功 🎉', 'success')
     }

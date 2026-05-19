@@ -277,6 +277,43 @@ function attachCommentCounts(userDb, tasks) {
   }))
 }
 
+/**
+ * 为评论列表附加评论者的 display_name 和 avatar_url
+ * 从 global.db 的 users 表批量查询，user_id 为 NULL 时 fallback 到 req.userId
+ */
+function enrichCommentsWithUserInfo(req, comments) {
+  if (!comments.length) return comments
+  const globalDb = req.globalDb
+  const currentUserId = req.userId
+
+  // 收集所有需要查询的 user_id（评论的 user_id，加上当前用户作为 fallback）
+  const needUserIds = new Set()
+  comments.forEach(c => {
+    if (c.user_id) needUserIds.add(c.user_id)
+    else needUserIds.add(currentUserId)
+  })
+  const userIds = [...needUserIds]
+
+  // 批量查询 global.db
+  const userInfoMap = {}
+  if (userIds.length > 0) {
+    const placeholders = userIds.map(() => '?').join(',')
+    const users = globalDb.prepare(
+      `SELECT id, display_name, avatar_url FROM users WHERE id IN (${placeholders})`
+    ).all(...userIds)
+    users.forEach(u => {
+      userInfoMap[u.id] = { display_name: u.display_name, avatar_url: u.avatar_url }
+    })
+  }
+
+  // 富化每条评论
+  return comments.map(c => {
+    const uid = c.user_id || currentUserId
+    const info = userInfoMap[uid] || { display_name: '未知用户', avatar_url: '' }
+    return { ...c, display_name: info.display_name, avatar_url: info.avatar_url }
+  })
+}
+
 // ==================== 认证路由（无需鉴权）====================
 
 // 所有 /auth/* 先过全局限频
@@ -780,11 +817,12 @@ app.post('/api/projects', (req, res) => {
   project.columns = JSON.parse(project.columns)
   res.json({ success: true, data: project })
 
-  // 自动为新建项目创建默认 Sprint
+  // 自动为新建项目创建默认 Sprint（end_date 默认为今天）
+  const todayDate = new Date().toISOString().split('T')[0]
   req.userDb.prepare(`
     INSERT INTO sprints (id, project_id, name, end_date, goal, created_at)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run(genId(), id, sprintNameFromEndDate(new Date().toISOString().split('T')[0]), '', now)
+  `).run(genId(), id, '默认Sprint', todayDate, '', now)
 })
 
 // PUT /api/projects/:id — 更新项目名（需验证归属）
@@ -1151,7 +1189,8 @@ app.get('/api/tasks/:id/comments', (req, res) => {
     return res.status(403).json({ success: false, message: '无权查看此任务' })
   }
   const comments = req.userDb.prepare('SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC').all(taskId)
-  res.json({ success: true, data: comments })
+  const enriched = enrichCommentsWithUserInfo(req, comments)
+  res.json({ success: true, data: enriched })
 })
 
 app.post('/api/tasks/:id/comments', (req, res) => {
@@ -1165,8 +1204,10 @@ app.post('/api/tasks/:id/comments', (req, res) => {
 
   const id = genUniqueId(req.userDb)
   const now = new Date().toISOString()
-  req.userDb.prepare('INSERT INTO comments (id, task_id, content, created_at) VALUES (?, ?, ?, ?)').run(id, taskId, content.trim(), now)
-  res.json({ success: true, data: { id, task_id: taskId, content: content.trim(), created_at: now } })
+  req.userDb.prepare('INSERT INTO comments (id, task_id, user_id, content, created_at) VALUES (?, ?, ?, ?, ?)').run(id, taskId, req.userId, content.trim(), now)
+  const newComment = { id, task_id: taskId, user_id: req.userId, content: content.trim(), created_at: now, updated_at: null }
+  const enriched = enrichCommentsWithUserInfo(req, [newComment])
+  res.json({ success: true, data: enriched[0] })
 })
 
 app.put('/api/comments/:id', (req, res) => {
@@ -1180,7 +1221,9 @@ app.put('/api/comments/:id', (req, res) => {
 
   const now = new Date().toISOString()
   req.userDb.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ?').run(content.trim(), now, id)
-  res.json({ success: true, data: getComment(req.userDb, id) })
+  const updated = getComment(req.userDb, id)
+  const enriched = enrichCommentsWithUserInfo(req, [updated])
+  res.json({ success: true, data: enriched[0] })
 })
 
 app.delete('/api/comments/:id', (req, res) => {

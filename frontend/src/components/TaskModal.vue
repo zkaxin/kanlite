@@ -145,47 +145,63 @@
 
                 <!-- 评论列表 -->
                 <div v-if="comments.length" class="comments-list">
-                  <div v-for="c in comments" :key="c.id" class="comment-item">
-                    <!-- 编辑模式 -->
-                    <div v-if="editingCommentId === c.id" class="comment-edit-area">
-                      <textarea
-                        ref="editCommentInput"
-                        v-model="editingCommentText"
-                        class="comment-input"
-                        rows="2"
-                        @keydown="handleEditKeydown(c.id, $event)"
-                      ></textarea>
-                      <div class="comment-edit-actions">
-                        <button class="comment-edit-btn save" :disabled="!editingCommentText.trim() || editLoading" @click="saveEditComment(c.id)">
-                          <i v-if="editLoading" class="bi bi-arrow-clockwise spin"></i>
-                          <i v-else class="bi bi-check-lg"></i> 保存
-                        </button>
-                        <button class="comment-edit-btn cancel" @click="cancelEditComment">取消</button>
-                      </div>
+                  <div v-for="c in comments" :key="c.id" class="comment-item" @mouseenter="hoveredCommentId = c.id" @mouseleave="hoveredCommentId = null">
+                    <!-- 左侧头像 -->
+                    <div class="comment-avatar">
+                      <img v-if="c.avatar_url" :src="c.avatar_url" class="comment-avatar-img" />
+                      <span v-else class="comment-avatar-fallback">{{ (c.display_name || '?')[0] }}</span>
                     </div>
-                    <!-- 显示模式 -->
-                    <template v-else>
-                      <div class="comment-body">
-                        <span class="comment-text" v-html="formatComment(c.content)"></span>
-                        <span class="comment-time">{{ formatTime(c.created_at) }}<template v-if="c.updated_at">（已编辑）</template></span>
+                    <!-- 右侧：内容区 + 操作区 -->
+                    <div class="comment-right">
+                      <!-- 编辑模式 -->
+                      <div v-if="editingCommentId === c.id" class="comment-edit-area">
+                        <textarea
+                          ref="editCommentInput"
+                          v-model="editingCommentText"
+                          class="comment-input"
+                          rows="2"
+                          @keydown="handleEditKeydown(c.id, $event)"
+                          @blur="autoSaveEdit(c.id)"
+                        ></textarea>
                       </div>
-                      <div class="comment-actions">
-                        <button class="comment-action-btn" @click="startEditComment(c)" title="编辑评论">
-                          <i class="bi bi-pencil"></i>
-                        </button>
-                        <template v-if="deletingCommentId === c.id">
-                          <button class="comment-action-btn confirm-del" @click="confirmDeleteComment(c.id)" title="确认删除">
-                            <i class="bi bi-check-lg"></i>
-                          </button>
-                          <button class="comment-action-btn cancel-del" @click="cancelDeleteComment" title="取消">
-                            <i class="bi bi-x-lg"></i>
-                          </button>
-                        </template>
-                        <button v-else class="comment-action-btn" @click="requestDeleteComment(c.id)" title="删除评论">
-                          <i class="bi bi-trash3"></i>
-                        </button>
-                      </div>
-                    </template>
+                      <!-- 显示模式 -->
+                      <template v-else>
+                        <div class="comment-main">
+                          <div class="comment-header">
+                            <span class="comment-author">{{ c.display_name || '未知用户' }}</span>
+                            <span class="comment-time">{{ formatTime(c.created_at) }}<template v-if="c.updated_at">（已编辑）</template></span>
+                          </div>
+                          <div class="comment-body-row">
+                            <div class="comment-body">
+                              <span class="comment-text" v-html="formatComment(c.content)"></span>
+                            </div>
+                            <div v-if="hoveredCommentId === c.id" class="comment-actions-hover">
+                              <button class="comment-action-btn" @click="startEditComment(c)" title="编辑">
+                                <i class="bi bi-pencil"></i>
+                              </button>
+                              <button class="comment-action-btn" @click="requestDeleteComment(c.id)" title="删除">
+                                <i class="bi bi-trash3"></i>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+
+                    <!-- 删除确认弹窗 -->
+                    <Teleport to="body">
+                      <Transition name="modal-fade">
+                        <div v-if="deletingCommentId === c.id" class="confirm-overlay" @click.self="cancelDeleteComment">
+                          <div class="confirm-popup">
+                            <p class="confirm-text">确认删除评论吗？删除后不可恢复。</p>
+                            <div class="confirm-actions">
+                              <button class="confirm-btn ok" @click="confirmDeleteComment(c.id)">确认删除</button>
+                              <button class="confirm-btn cancel" @click="cancelDeleteComment">取消</button>
+                            </div>
+                          </div>
+                        </div>
+                      </Transition>
+                    </Teleport>
                   </div>
                 </div>
 
@@ -243,6 +259,7 @@ const editingCommentId = ref(null)
 const editingCommentText = ref('')
 const editLoading = ref(false)
 const deletingCommentId = ref(null)
+const hoveredCommentId = ref(null)
 const savingField = ref(null) // 当前正在保存的字段名
 
 // 日期选择器
@@ -541,16 +558,23 @@ const cancelEditComment = () => {
 const handleEditKeydown = (commentId, e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
-    saveEditComment(commentId)
+    autoSaveEdit(commentId)
   }
   if (e.key === 'Escape') {
     cancelEditComment()
   }
 }
 
-const saveEditComment = async (commentId) => {
+const autoSaveEdit = async (commentId) => {
+  if (editingCommentId.value !== commentId) return
   const text = editingCommentText.value.trim()
   if (!text) return
+  const original = comments.value.find(c => c.id === commentId)?.content
+  if (text === original) {
+    editingCommentId.value = null
+    editingCommentText.value = ''
+    return
+  }
   editLoading.value = true
   try {
     const { data } = await commentApi.update(commentId, text)
@@ -567,7 +591,6 @@ const saveEditComment = async (commentId) => {
 // ==================== 删除评论（两步确认） ====================
 const requestDeleteComment = (commentId) => {
   deletingCommentId.value = commentId
-  editingCommentId.value = null
 }
 
 const cancelDeleteComment = () => {
@@ -914,15 +937,68 @@ select.form-ctrl option {
 .comment-item {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   background: var(--bg-main);
   border-radius: var(--radius-sm);
   font-size: 13px;
+  position: relative;
+}
+
+.comment-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-gradient);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.comment-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.comment-avatar-fallback {
+  line-height: 1;
+}
+
+.comment-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.comment-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.comment-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.comment-author {
+  font-size: 13px;
+  color: var(--text-primary);
 }
 
 .comment-edit-area {
-  flex: 1;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -972,24 +1048,30 @@ select.form-ctrl option {
 }
 
 .comment-body {
-  flex: 1;
-  min-width: 0;
+  flex:1;
+  min-width:0;
+}
+
+.comment-body-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .comment-text {
   color: var(--text-primary);
   word-break: break-word;
   line-height: 1.5;
+  font-weight: 600;
 }
 
 .comment-time {
-  display: block;
   font-size: 11px;
   color: var(--text-muted);
-  margin-top: 4px;
+  white-space: nowrap;
 }
 
-.comment-actions {
+.comment-actions-hover {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
@@ -1012,30 +1094,74 @@ select.form-ctrl option {
   color: var(--text-secondary);
 }
 
-.comment-action-btn.confirm-del {
-  color: var(--priority-high);
-  background: rgba(239, 68, 68, 0.1);
-  animation: pulse-del 1.2s ease-in-out infinite;
+/* 删除确认弹窗 */
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
 }
 
-.comment-action-btn.confirm-del:hover {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--priority-high);
+.confirm-popup {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 20px 24px 16px;
+  box-shadow: var(--shadow-lg);
+  max-width: 320px;
+  width: 90vw;
+  text-align: center;
 }
 
-.comment-action-btn.cancel-del {
-  color: #6b7280;
-  background: rgba(107, 114, 128, 0.1);
+.confirm-text {
+  font-size: 14px;
+  color: var(--text-primary);
+  margin-bottom: 16px;
+  line-height: 1.5;
 }
 
-.comment-action-btn.cancel-del:hover {
-  background: rgba(107, 114, 128, 0.2);
-  color: #374151;
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
 }
 
-@keyframes pulse-del {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.6; }
+.confirm-btn {
+  padding: 6px 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition);
+  font-family: inherit;
+}
+
+.confirm-btn.ok {
+  background: var(--priority-high);
+  color: #fff;
+}
+
+.confirm-btn.ok:hover {
+  opacity: 0.85;
+}
+
+.confirm-btn.cancel {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.confirm-btn.cancel:hover {
+  background: var(--border-color);
+}
+
+.modal-fade-enter-active, .modal-fade-leave-active {
+  transition: opacity 0.2s;
+}
+.modal-fade-enter-from, .modal-fade-leave-to {
+  opacity: 0;
 }
 
 .comment-input-wrap {
