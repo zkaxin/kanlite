@@ -55,28 +55,27 @@
         <i class="bi bi-inbox" style="font-size:22px;opacity:.25;"></i>
         <span>拖拽任务到这里</span>
       </div>
-    </div>
-
-    <!-- 列底部添加卡片 -->
-    <div class="add-card-area">
-      <!-- 编辑态：行内输入框 -->
-      <div v-if="isAdding" class="inline-add-card">
-        <textarea
-          ref="addInput"
-          v-model="newTitle"
-          class="inline-add-input"
-          placeholder="输入任务标题，Enter 添加…"
-          rows="1"
-          @keydown="onAddKeydown"
-          @input="autoResize"
-          @focusout="onAddFocusOut"
-        />
+      <!-- 列底部添加卡片 -->
+      <div class="add-card-area" :class="{ 'is-active': isAdding }">
+        <!-- 编辑态：行内输入框 -->
+        <div v-if="isAdding" class="inline-add-card">
+          <textarea
+            ref="addInput"
+            v-model="newTitle"
+            class="inline-add-input"
+            placeholder="输入任务标题，Enter 添加…"
+            rows="1"
+            @keydown="onAddKeydown"
+            @input="autoResize"
+            @focusout="onAddFocusOut"
+          />
+        </div>
+        <!-- 展开态：点击按钮 -->
+        <button v-else class="add-card-btn" @click="startAdd">
+          <i class="bi bi-plus"></i>
+          添加卡片
+        </button>
       </div>
-      <!-- 展开态：点击按钮 -->
-      <button v-else class="add-card-btn" @click="startAdd">
-        <i class="bi bi-plus"></i>
-        添加卡片
-      </button>
     </div>
   </div>
 </template>
@@ -158,6 +157,12 @@ const startAdd = () => {
   newTitle.value = ''
   nextTick(() => {
     addInput.value?.focus()
+    // 确保激活状态的文本框完全可见（浏览器绘制后滚动）
+    requestAnimationFrame(() => {
+      if (listEl.value) {
+        listEl.value.scrollTop = listEl.value.scrollHeight - listEl.value.clientHeight
+      }
+    })
   })
 }
 
@@ -229,7 +234,7 @@ onMounted(() => {
     swapThreshold: 0.15,
     invertedSwapThreshold: 0.8,
     direction: 'vertical',
-    filter: '.task-card-actions, .add-card-btn, .col-menu-btn, .col-title-input, .inline-add-card',
+    filter: '.task-card-actions, .add-card-btn, .add-card-area, .col-menu-btn, .col-title-input, .inline-add-card',
     preventOnFilter: true,
     delay: 0,
     delayOnTouchOnly: true,
@@ -290,7 +295,8 @@ onBeforeUnmount(() => {
   background: var(--bg-column);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
-  overflow: visible;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .column-header {
@@ -441,13 +447,13 @@ onBeforeUnmount(() => {
 
 .task-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: visible;
   padding: 12px 12px 4px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-height: 100px;
 }
 
 .empty-col {
@@ -463,8 +469,11 @@ onBeforeUnmount(() => {
 }
 
 .add-card-area {
-  flex-shrink: 0;
-  padding: 4px 8px 10px;
+  padding: 4px 0 0;
+}
+
+.add-card-area.is-active {
+  padding-bottom: 5px;
 }
 
 .add-card-btn {

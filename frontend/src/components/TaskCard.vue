@@ -47,16 +47,6 @@
         </span>
       </div>
     </div>
-
-    <!-- 操作按钮 -->
-    <div class="task-card-actions">
-      <button class="card-btn" @click.stop="$emit('edit', task)" title="编辑">
-        <i class="bi bi-pencil"></i>
-      </button>
-      <button class="card-btn danger" @click.stop="$emit('delete', task)" title="删除">
-        <i class="bi bi-trash"></i>
-      </button>
-    </div>
   </div>
 </template>
 
@@ -309,39 +299,5 @@ const isOverdue = (dateStr) => {
 .due-overdue {
   color: var(--priority-high);
   font-weight: 600;
-}
-
-.task-card-actions {
-  display: none;
-  gap: 4px;
-  justify-content: flex-end;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-color);
-}
-
-.task-card:hover .task-card-actions {
-  display: flex;
-}
-
-.card-btn {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 3px 7px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  transition: var(--transition);
-}
-
-.card-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.card-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--priority-high);
 }
 </style>

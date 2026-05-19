@@ -196,11 +196,9 @@ onBeforeUnmount(() => {
 }
 
 .sidebar-section-label {
-  font-size: 10.5px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  text-transform: uppercase;
+  color: var(--text-sidebar);
   padding: 0 8px 10px;
   display: flex;
   align-items: center;

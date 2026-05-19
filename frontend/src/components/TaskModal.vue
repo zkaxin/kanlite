@@ -7,22 +7,35 @@
             <!-- 弹窗头 -->
             <div class="modal-head">
               <h3>{{ isEdit ? '任务详情' : '新建任务' }}</h3>
-              <button class="modal-close" @click="handleClose">
-                <i class="bi bi-x-lg"></i>
-              </button>
+              <div class="modal-head-actions">
+                <div v-if="isEdit" class="more-menu-wrap">
+                  <button class="modal-more-btn" @click.stop="moreMenuOpen = !moreMenuOpen">
+                    <i class="bi bi-three-dots-vertical"></i>
+                  </button>
+                  <div v-if="moreMenuOpen" class="more-dropdown">
+                    <button class="more-dropdown-item danger" @click="handleDelete">
+                      <i class="bi bi-trash"></i> 删除
+                    </button>
+                  </div>
+                </div>
+                <button class="modal-close" @click="handleClose">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </div>
             </div>
 
             <!-- 新建模式：标题 + 计划完成时间 + 回车创建 -->
             <div v-if="!isEdit" class="modal-body">
               <div class="form-group title-group">
-                <input
+                <textarea
                   ref="titleInput"
                   v-model="form.title"
                   class="form-ctrl title-input"
-                  placeholder="输入任务标题后回车创建..."
-                  maxlength="100"
-                  @keydown.enter.prevent="createTask"
-                />
+                  placeholder="输入任务标题..."
+                  maxlength="200"
+                  rows="1"
+                  @keydown.enter.ctrl.prevent="createTask"
+                ></textarea>
                 <span v-if="errors.title" class="err-msg">{{ errors.title }}</span>
               </div>
 
@@ -51,15 +64,16 @@
               <!-- 标题（blur 保存） -->
               <div class="form-group title-group">
                 <div class="inline-edit-wrap">
-                  <input
+                  <textarea
                     ref="titleInput"
                     v-model="form.title"
                     class="form-ctrl title-input"
                     placeholder="输入任务标题..."
-                    maxlength="100"
+                    maxlength="200"
+                    rows="1"
                     @blur="saveField('title')"
                     @keydown.enter="$event.target.blur()"
-                  />
+                  ></textarea>
                   <span v-if="savingField === 'title'" class="field-saving field-saving-title"><i class="bi bi-arrow-clockwise spin"></i></span>
                 </div>
               </div>
@@ -271,7 +285,7 @@ const props = defineProps({
   columns: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['close', 'task-created', 'task-updated', 'comment-changed'])
+const emit = defineEmits(['close', 'task-created', 'task-updated', 'comment-changed', 'delete'])
 
 const isEdit = ref(false)
 const titleInput = ref(null)
@@ -290,6 +304,14 @@ const hoveredCommentId = ref(null)
 const savingField = ref(null) // 当前正在保存的字段名
 const hoveredField = ref(null) // 当前悬浮的字段行
 
+// 标题 textarea 自适应高度
+const autoResizeTitle = () => {
+  const el = titleInput.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = el.scrollHeight + 'px'
+}
+
 // 日期选择器
 const datePickerVisible = ref(false)
 let calendarInstance = null
@@ -297,6 +319,7 @@ let calendarInstance = null
 // 优先级下拉
 const priorityDropdownVisible = ref(false)
 const priorityDropdownFrom = ref('icon') // 'icon' 或 'tag'
+const moreMenuOpen = ref(false)
 const priorityOptions = ['P0', 'P1', 'P2', 'P3']
 
 const selectPriority = (level) => {
@@ -378,10 +401,12 @@ const closeDropdownsOutside = (e) => {
   const inPriorityWrapper = e.target.closest('.priority-tag-wrapper')
   const inCalendar = e.target.closest('.calendar-dropdown')
   const inPriorityDropdown = e.target.closest('.priority-dropdown-from-icon, .priority-dropdown-inline')
-  if (!inDateInput && !inPriorityWrapper && !inCalendar && !inPriorityDropdown) {
+  const inMoreMenu = e.target.closest('.more-menu-wrap')
+  if (!inDateInput && !inPriorityWrapper && !inCalendar && !inPriorityDropdown && !inMoreMenu) {
     datePickerVisible.value = false
     destroyCalendar()
     priorityDropdownVisible.value = false
+    moreMenuOpen.value = false
   }
 }
 
@@ -423,16 +448,22 @@ watch(() => props.visible, async (val) => {
     editingCommentId.value = null
     editingCommentText.value = ''
     deletingCommentId.value = null
+    moreMenuOpen.value = false
     if (props.task) {
       loadComments(props.task.id)
     }
     await nextTick()
-    titleInput.value?.focus()
+    autoResizeTitle()
+    if (!isEdit.value) titleInput.value?.focus()
     document.addEventListener('mousedown', closeDropdownsOutside, true)
   } else {
     destroyCalendar()
     document.removeEventListener('mousedown', closeDropdownsOutside, true)
   }
+})
+
+watch(() => form.title, () => {
+  nextTick(autoResizeTitle)
 })
 
 onBeforeUnmount(() => {
@@ -442,6 +473,11 @@ onBeforeUnmount(() => {
 
 const handleClose = () => {
   emit('close')
+}
+
+const handleDelete = () => {
+  moreMenuOpen.value = false
+  emit('delete', props.task)
 }
 
 // ==================== 新建任务（回车创建） ====================
@@ -712,6 +748,73 @@ const formatComment = (text) => {
   color: var(--text-primary);
 }
 
+.modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.more-menu-wrap {
+  position: relative;
+}
+
+.modal-more-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 5px 7px;
+  border-radius: 8px;
+  font-size: 14px;
+  transition: var(--transition);
+}
+
+.modal-more-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.more-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1100;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.08);
+  padding: 6px;
+  min-width: 120px;
+  animation: calendarFadeIn 0.15s ease;
+}
+
+.more-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s;
+  text-align: left;
+}
+
+.more-dropdown-item:hover {
+  background: var(--bg-hover);
+}
+
+.more-dropdown-item.danger {
+  color: #e74c3c;
+}
+
+.more-dropdown-item.danger:hover {
+  background: rgba(231, 76, 60, 0.08);
+}
+
 .modal-body {
   padding: 20px 24px;
   display: flex;
@@ -856,7 +959,7 @@ const formatComment = (text) => {
 
 .title-input {
   width: 100%;
-  font-size: 17px;
+  font-size: 23px !important;
   font-weight: 700;
   padding: 12px 14px;
   border: none;
@@ -864,6 +967,10 @@ const formatComment = (text) => {
   border-radius: 0;
   background: transparent;
   outline: none;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.35;
+  min-height: 42px;
 }
 
 .title-input:focus {

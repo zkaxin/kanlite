@@ -70,6 +70,7 @@
       @task-created="handleTaskCreated"
       @task-updated="handleTaskUpdated"
       @comment-changed="handleCommentChanged"
+      @delete="confirmDeleteTask"
     />
 
     <ProjectModal
@@ -474,6 +475,9 @@ const deleteTask = async (task) => {
     await taskApi.delete(task.id)
     tasks.value = tasks.value.filter(t => t.id !== task.id)
     confirmModal.visible = false
+    if (taskModal.visible && taskModal.task?.id === task.id) {
+      taskModal.visible = false
+    }
     toast.value?.show('任务已删除', 'info')
   } catch {
     toast.value?.show('删除失败', 'error')

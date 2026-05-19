@@ -652,7 +652,7 @@ const handleDeleteSprint = (sprintOpt) => {
 }
 
 const getTasksByStatus = (status) =>
-  props.tasks.filter(t => t.status === status)
+  props.tasks.filter(t => t.status === status).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
 
 const handleReorder = (orders) => emit('reorder', orders)
 
@@ -961,7 +961,8 @@ watch(() => props.project?.columns, () => {
   padding: 8px 30px 24px;
   overflow-x: auto;
   overflow-y: hidden;
-  align-items: flex-start;
+  align-items: stretch;
+  min-height: 0;
 }
 
 .columns-wrapper::-webkit-scrollbar {
