@@ -71,6 +71,7 @@
       @task-updated="handleTaskUpdated"
       @comment-changed="handleCommentChanged"
       @delete="confirmDeleteTask"
+      @tag-labels-updated="loadProjects"
     />
 
     <ProjectModal

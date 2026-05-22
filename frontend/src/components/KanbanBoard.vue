@@ -109,6 +109,7 @@
         :tasks="getTasksByStatus(col.status)"
         :projectId="project?.id"
         :sprintId="selectedSprintId"
+        :projectTagLabels="projectTagLabels"
         @edit="$emit('edit-task', $event)"
         @delete="$emit('delete-task', $event)"
         @add="(status) => $emit('add-task', status)"
@@ -341,6 +342,15 @@ const confirmModal = reactive({
 const yearSprints = computed(() =>
   props.sprints.filter(s => new Date(s.end_date).getFullYear() === props.selectedYear)
 )
+
+// 项目级标签文字（从 project.tag_labels 字段解析）
+const projectTagLabels = computed(() => {
+  try {
+    const raw = props.project?.tag_labels
+    if (!raw) return {}
+    return typeof raw === 'object' ? raw : JSON.parse(raw)
+  } catch { return {} }
+})
 
 // 当前选中 Sprint 的目标
 const currentSprintGoal = computed(() => {

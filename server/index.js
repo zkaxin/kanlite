@@ -931,6 +931,27 @@ app.patch('/api/projects/:id/columns/reorder', (req, res) => {
 
 // ==================== Sprint 接口（需验证项目归属）====================
 
+// ==================== 项目标签文字接口 ====================
+
+app.get('/api/projects/:id/tag-labels', (req, res) => {
+  const projectId = req.params.id
+  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
+  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+  let tagLabels = {}
+  try { tagLabels = JSON.parse(proj.tag_labels || '{}') } catch {}
+  res.json({ success: true, data: tagLabels })
+})
+
+app.put('/api/projects/:id/tag-labels', (req, res) => {
+  const projectId = req.params.id
+  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
+  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+  const { tag_labels } = req.body
+  const tagLabelsStr = typeof tag_labels === 'string' ? tag_labels : JSON.stringify(tag_labels || {})
+  req.userDb.prepare('UPDATE projects SET tag_labels = ? WHERE id = ?').run(tagLabelsStr, projectId)
+  res.json({ success: true, data: JSON.parse(tagLabelsStr) })
+})
+
 app.get('/api/projects/:id/sprints', (req, res) => {
   const projectId = req.params.id
   const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
@@ -1038,7 +1059,7 @@ app.get('/api/sprints/:id/tasks', (req, res) => {
   const sprint = verifySprintOwner(req.userDb, sprintId, req.userId)
   if (!sprint) return res.status(403).json({ success: false, message: '无权查看此Sprint' })
 
-  const tasks = req.userDb.prepare('SELECT * FROM tasks WHERE sprint_id = ? ORDER BY sort_order ASC, created_at ASC').all(sprintId)
+  const tasks = req.userDb.prepare('SELECT * FROM tasks WHERE sprint_id = ? AND parent_card_id IS NULL ORDER BY sort_order ASC, created_at ASC').all(sprintId)
   res.json({ success: true, data: attachCommentCounts(req.userDb, tasks) })
 })
 
@@ -1049,7 +1070,7 @@ app.get('/api/projects/:id/tasks', (req, res) => {
   const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
   if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
 
-  const tasks = req.userDb.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC').all(projectId)
+  const tasks = req.userDb.prepare('SELECT * FROM tasks WHERE project_id = ? AND parent_card_id IS NULL ORDER BY sort_order ASC, created_at ASC').all(projectId)
   res.json({ success: true, data: attachCommentCounts(req.userDb, tasks) })
 })
 
@@ -1090,7 +1111,7 @@ app.post('/api/tasks', (req, res) => {
 
 app.put('/api/tasks/:id', (req, res) => {
   const id = req.params.id
-  const { title, desc, status, priority, progress, due_date } = req.body
+  const { title, desc, status, priority, progress, due_date, tags } = req.body
   if (!title?.trim()) return res.status(400).json({ success: false, message: '任务标题不能为空' })
 
   const task = verifyTaskOwner(req.userDb, id, req.userId)
@@ -1115,6 +1136,12 @@ app.put('/api/tasks/:id', (req, res) => {
     }
   }
   if (due_date !== undefined) { updates.push('due_date = ?'); params.push(due_date || null) }
+  if (tags !== undefined) {
+    // tags 存为 JSON 字符串，支持数组（颜色值列表）
+    const tagsStr = typeof tags === 'string' ? tags : JSON.stringify(tags || [])
+    updates.push('tags = ?')
+    params.push(tagsStr)
+  }
 
   params.push(id)
   req.userDb.prepare(`UPDATE tasks SET ${updates.join(', ')} WHERE id = ?`).run(...params)
@@ -1177,6 +1204,122 @@ app.delete('/api/tasks/:id', (req, res) => {
   if (!verifyTaskOwner(req.userDb, id, req.userId)) {
     return res.status(403).json({ success: false, message: '无权操作此任务' })
   }
+  req.userDb.prepare('DELETE FROM tasks WHERE parent_card_id = ?').run(id)
+  req.userDb.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+  res.json({ success: true })
+})
+
+// ==================== 子卡片接口 ====================
+
+app.get('/api/tasks/:id/subcards', (req, res) => {
+  const parentId = req.params.id
+  const parent = verifyTaskOwner(req.userDb, parentId, req.userId)
+  if (!parent) return res.status(403).json({ success: false, message: '无权查看此任务' })
+
+  const subcards = req.userDb.prepare(`
+    SELECT * FROM tasks
+    WHERE parent_card_id = ?
+    ORDER BY subcard_sort_order ASC, created_at ASC
+  `).all(parentId)
+  res.json({ success: true, data: subcards })
+})
+
+app.post('/api/tasks/:id/subcards', (req, res) => {
+  const parentId = req.params.id
+  const { title } = req.body
+  if (!title?.trim()) return res.status(400).json({ success: false, message: '子卡片标题不能为空' })
+
+  const parent = verifyTaskOwner(req.userDb, parentId, req.userId)
+  if (!parent) return res.status(403).json({ success: false, message: '无权在此任务下创建子卡片' })
+
+  const id = genUniqueId(req.userDb)
+  const now = new Date().toISOString()
+  const maxOrderResult = req.userDb.prepare(
+    'SELECT COALESCE(MAX(subcard_sort_order), -1) as mo FROM tasks WHERE parent_card_id = ?'
+  ).get(parentId)
+
+  const subcard = {
+    id,
+    project_id: parent.project_id,
+    sprint_id: parent.sprint_id || null,
+    title: title.trim(),
+    desc: '',
+    status: parent.status || 'todo',
+    priority: '',
+    progress: 0,
+    completed_at: null,
+    due_date: null,
+    sort_order: 0,
+    created_at: now,
+    tags: '[]',
+    parent_card_id: parentId,
+    is_subcard_done: 0,
+    subcard_sort_order: maxOrderResult.mo + 1
+  }
+
+  req.userDb.prepare(`
+    INSERT INTO tasks (
+      id, project_id, sprint_id, title, desc, status, priority, progress, completed_at,
+      due_date, sort_order, created_at, tags, parent_card_id, is_subcard_done, subcard_sort_order
+    ) VALUES (
+      @id, @project_id, @sprint_id, @title, @desc, @status, @priority, @progress, @completed_at,
+      @due_date, @sort_order, @created_at, @tags, @parent_card_id, @is_subcard_done, @subcard_sort_order
+    )
+  `).run(subcard)
+
+  res.json({ success: true, data: subcard })
+})
+
+app.put('/api/subcards/:id', (req, res) => {
+  const id = req.params.id
+  const { title } = req.body
+  if (!title?.trim()) return res.status(400).json({ success: false, message: '子卡片标题不能为空' })
+
+  const sub = verifyTaskOwner(req.userDb, id, req.userId)
+  if (!sub || !sub.parent_card_id) return res.status(404).json({ success: false, message: '子卡片不存在' })
+
+  req.userDb.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(title.trim(), id)
+  res.json({ success: true, data: getTask(req.userDb, id) })
+})
+
+app.patch('/api/subcards/:id/toggle', (req, res) => {
+  const id = req.params.id
+  const sub = verifyTaskOwner(req.userDb, id, req.userId)
+  if (!sub || !sub.parent_card_id) return res.status(404).json({ success: false, message: '子卡片不存在' })
+
+  const done = sub.is_subcard_done ? 0 : 1
+  req.userDb.prepare('UPDATE tasks SET is_subcard_done = ? WHERE id = ?').run(done, id)
+  res.json({ success: true, data: getTask(req.userDb, id) })
+})
+
+app.patch('/api/subcards/reorder', (req, res) => {
+  const { orders } = req.body
+  if (!Array.isArray(orders)) return res.status(400).json({ success: false, message: '参数格式错误' })
+
+  const updateStmt = req.userDb.prepare('UPDATE tasks SET subcard_sort_order = ? WHERE id = ?')
+  const tx = req.userDb.transaction((items) => {
+    for (const item of items) {
+      const sub = verifyTaskOwner(req.userDb, item.id, req.userId)
+      if (!sub || !sub.parent_card_id) throw new Error('UNAUTHORIZED_SUBCARD:' + item.id)
+      updateStmt.run(item.subcard_sort_order, item.id)
+    }
+  })
+
+  try {
+    tx(orders)
+    res.json({ success: true })
+  } catch (err) {
+    if (err.message.startsWith('UNAUTHORIZED_SUBCARD:')) {
+      return res.status(403).json({ success: false, message: '无权操作部分子卡片' })
+    }
+    throw err
+  }
+})
+
+app.delete('/api/subcards/:id', (req, res) => {
+  const id = req.params.id
+  const sub = verifyTaskOwner(req.userDb, id, req.userId)
+  if (!sub || !sub.parent_card_id) return res.status(404).json({ success: false, message: '子卡片不存在' })
   req.userDb.prepare('DELETE FROM tasks WHERE id = ?').run(id)
   res.json({ success: true })
 })

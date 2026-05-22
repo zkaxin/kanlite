@@ -46,6 +46,7 @@
         v-for="task in tasks"
         :key="task.id"
         :task="task"
+        :projectTagLabels="projectTagLabels"
         :data-id="task.id"
         @edit="$emit('edit', task)"
         @delete="$emit('delete', task)"
@@ -90,7 +91,8 @@ const props = defineProps({
   column: { type: Object, required: true },
   tasks: { type: Array, default: () => [] },
   projectId: { type: String, default: null },
-  sprintId: { type: String, default: null }
+  sprintId: { type: String, default: null },
+  projectTagLabels: { type: Object, default: () => ({}) }
 })
 
 const emit = defineEmits(['edit', 'delete', 'add', 'reorder', 'rename-column', 'delete-column', 'task-created'])

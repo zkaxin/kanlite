@@ -344,6 +344,29 @@ function initUserSchema(db) {
     // 旧评论 user_id 为 NULL，API 层 fallback 到 req.user
   }
 
+  // 迁移：tasks 表新增 tags 列（v0.19.x）
+  const tasksCols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name)
+  if (!tasksCols.includes('tags')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN tags TEXT DEFAULT '[]'")
+  }
+  // 迁移：tasks 表新增子卡片字段（v0.20.x）
+  if (!tasksCols.includes('parent_card_id')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN parent_card_id TEXT')
+  }
+  if (!tasksCols.includes('is_subcard_done')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN is_subcard_done INTEGER DEFAULT 0')
+  }
+  if (!tasksCols.includes('subcard_sort_order')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN subcard_sort_order INTEGER DEFAULT 0')
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_parent_card_id ON tasks(parent_card_id)')
+
+  // 迁移：projects 表新增 tag_labels 列（v0.19.x，存项目级标签文字 JSON Map）
+  const projectsCols = db.prepare('PRAGMA table_info(projects)').all().map(c => c.name)
+  if (!projectsCols.includes('tag_labels')) {
+    db.exec("ALTER TABLE projects ADD COLUMN tag_labels TEXT DEFAULT '{}'")
+  }
+
   // 迁移：优先级值从 high/medium/low 转换为 P1/P2/P3（v0.18.2）
   const priorityMigrated = db.prepare("SELECT value FROM _meta WHERE key = '_priority_migrated'").get()
   if (!priorityMigrated) {

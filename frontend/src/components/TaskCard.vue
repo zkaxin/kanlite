@@ -27,11 +27,17 @@
       </span>
     </div>
 
-    <!-- 优先级 -->
-    <div v-if="task.priority" class="card-tags">
-      <span class="priority-badge" :class="`priority-${task.priority.toLowerCase()}`">
+    <!-- 优先级 + 标签行 -->
+    <div v-if="task.priority || parsedTags.length" class="card-tags">
+      <span v-if="task.priority" class="priority-badge" :class="`priority-${task.priority.toLowerCase()}`">
         {{ task.priority }}
       </span>
+      <span
+        v-for="tag in parsedTags"
+        :key="tag"
+        class="card-tag-chip"
+        :style="{ background: tag }"
+      >{{ tagLabel(tag) }}</span>
     </div>
 
     <!-- 底部时间 -->
@@ -51,8 +57,11 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+
 const props = defineProps({
-  task: { type: Object, required: true }
+  task: { type: Object, required: true },
+  projectTagLabels: { type: Object, default: () => ({}) }
 })
 
 const emit = defineEmits(['edit', 'delete'])
@@ -60,6 +69,22 @@ const emit = defineEmits(['edit', 'delete'])
 const handleCardClick = () => {
   if (window.__kanban_dragging) return
   emit('edit', props.task)
+}
+
+// 解析 tags 字段（后端存 JSON 字符串）
+const parsedTags = computed(() => {
+  try {
+    const raw = props.task.tags
+    if (!raw) return []
+    const arr = Array.isArray(raw) ? raw : JSON.parse(raw)
+    // 过滤无效值：只保留非空字符串且以 # 开头的颜色值
+    return Array.isArray(arr) ? arr.filter(t => t && typeof t === 'string' && t.startsWith('#')) : []
+  } catch { return [] }
+})
+
+// 获取颜色对应的标签文字
+const tagLabel = (color) => {
+  return props.projectTagLabels?.[color] || ''
 }
 
 const formatDate = (dt) => {
@@ -299,5 +324,20 @@ const isOverdue = (dateStr) => {
 .due-overdue {
   color: var(--priority-high);
   font-weight: 600;
+}
+
+/* 卡片中的颜色标签 */
+.card-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255,255,255,0.95);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.2);
+  white-space: nowrap;
+  min-width: 18px;
 }
 </style>

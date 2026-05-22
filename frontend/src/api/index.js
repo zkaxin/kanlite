@@ -98,7 +98,9 @@ export const projectApi = {
   create: (name) => http.post('/projects', { name }),
   update: (id, name) => http.put(`/projects/${id}`, { name }),
   reorder: (orders) => http.patch('/projects/reorder', { orders }),
-  delete: (id) => http.delete(`/projects/${id}`)
+  delete: (id) => http.delete(`/projects/${id}`),
+  getTagLabels: (id) => http.get(`/projects/${id}/tag-labels`),
+  updateTagLabels: (id, tag_labels) => http.put(`/projects/${id}/tag-labels`, { tag_labels })
 }
 
 // 列接口（项目级）
@@ -129,6 +131,16 @@ export const taskApi = {
   updateProgress: (id, progress) => http.patch(`/tasks/${id}/progress`, { progress }),
   reorder: (orders) => http.patch('/tasks/reorder', { orders }),
   delete: (id) => http.delete(`/tasks/${id}`)
+}
+
+// 子卡片接口
+export const subcardApi = {
+  getByTask: (taskId) => http.get(`/tasks/${taskId}/subcards`),
+  create: (taskId, title) => http.post(`/tasks/${taskId}/subcards`, { title }),
+  update: (id, title) => http.put(`/subcards/${id}`, { title }),
+  toggle: (id) => http.patch(`/subcards/${id}/toggle`),
+  reorder: (orders) => http.patch('/subcards/reorder', { orders }),
+  delete: (id) => http.delete(`/subcards/${id}`)
 }
 
 // 导出备份
