@@ -1,11 +1,22 @@
 /**
  * 邮件发送模块
- * 开发环境 console.log，生产环境走 Brevo Transactional Email API
+ * 开发环境 console.log，生产环境优先走 Brevo SMTP
  */
+import 'dotenv/config'
 import crypto from 'crypto'
+import nodemailer from 'nodemailer'
 
 function getBrevoApiKey() {
   return process.env.BREVO_API_KEY || process.env.BREVOAPIKEY || process.env.brevoapikey || ''
+}
+
+function getSmtpConfig() {
+  const host = process.env.SMTP_HOST || process.env.BREVO_SMTP_HOST || ''
+  const port = Number(process.env.SMTP_PORT || process.env.BREVO_SMTP_PORT || 587)
+  const user = process.env.SMTP_USER || process.env.BREVO_SMTP_USER || ''
+  const pass = process.env.SMTP_PASS || process.env.BREVO_SMTP_KEY || process.env.BREVO_SMTP_PASS || ''
+  if (!host || !user || !pass) return null
+  return { host, port, user, pass }
 }
 
 function parseMailFrom(value = '') {
@@ -37,7 +48,7 @@ export function generateCode(digits = 6) {
 /**
  * 发送验证码邮件
  * - dev: console.log 打印验证码
- * - prod: 通过 Brevo API 发送真实邮件
+ * - prod: 通过 Brevo SMTP 发送真实邮件；未配置 SMTP 时可回退到 Brevo API
  *
  * @param {string} email - 收件人邮箱
  * @param {string} code - 6位数字验证码
@@ -49,12 +60,6 @@ export async function sendVerificationEmail(email, code, options = {}) {
   if (process.env.NODE_ENV !== 'production') {
     console.log(`[DEV] 验证码发送到 ${email}: ${code}`)
     return { success: true }
-  }
-
-  // 生产环境：通过 Brevo 发送
-  const brevoApiKey = getBrevoApiKey()
-  if (!brevoApiKey) {
-    throw new Error('邮件服务未配置：请设置 BREVO_API_KEY 环境变量')
   }
 
   const MAIL_FROM = process.env.MAIL_FROM || 'KanLite <noreply@kanlite.xyz>'
@@ -77,6 +82,45 @@ export async function sendVerificationEmail(email, code, options = {}) {
     </div>
   `
   const text = `您的 KanLite 验证码是：${code}，10分钟内有效。如果这不是您的操作，请忽略此邮件。`
+  const subject = options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码'
+
+  const smtpConfig = getSmtpConfig()
+  if (smtpConfig) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtpConfig.host,
+        port: smtpConfig.port,
+        secure: smtpConfig.port === 465,
+        auth: {
+          user: smtpConfig.user,
+          pass: smtpConfig.pass
+        }
+      })
+
+      const info = await transporter.sendMail({
+        from: `"${sender.name}" <${sender.email}>`,
+        to: email,
+        subject,
+        html,
+        text
+      })
+
+      console.log(`✅ 邮件已通过 SMTP 发送至 ${email}, messageId: ${info.messageId || '-'}`)
+      return { success: true, id: info.messageId }
+    } catch (err) {
+      console.error('Brevo SMTP 发送失败:', err)
+      throw new Error('邮件服务暂时不可用，请稍后重试')
+    }
+  }
+
+  // 兼容备用：未配置 SMTP 时通过 Brevo API 发送
+  const brevoApiKey = getBrevoApiKey()
+  if (!brevoApiKey) {
+    throw new Error('邮件服务未配置：请设置 SMTP_HOST/SMTP_USER/SMTP_PASS 或 BREVO_API_KEY')
+  }
+  if (brevoApiKey.startsWith('xsmtpsib')) {
+    throw new Error('邮件服务配置错误：当前是 Brevo SMTP key，请配置 SMTP_HOST/SMTP_USER/SMTP_PASS')
+  }
 
   try {
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -89,7 +133,7 @@ export async function sendVerificationEmail(email, code, options = {}) {
       body: JSON.stringify({
         sender,
         to: [{ email }],
-        subject: options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码',
+        subject,
         htmlContent: html,
         textContent: text
       })

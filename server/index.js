@@ -110,12 +110,14 @@ app.use(passport.initialize())
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
+const OAUTH_CALLBACK_BASE_URL = process.env.OAUTH_CALLBACK_BASE_URL || FRONTEND_URL
+const GOOGLE_CALLBACK_URL = `${OAUTH_CALLBACK_BASE_URL.replace(/\/$/, '')}/auth/google/callback`
 
 if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
   passport.use(new GoogleStrategy({
     clientID: GOOGLE_CLIENT_ID,
     clientSecret: GOOGLE_CLIENT_SECRET,
-    callbackURL: '/auth/google/callback'
+    callbackURL: GOOGLE_CALLBACK_URL
   }, (accessToken, refreshToken, profile, done) => {
     try {
       const db = getGlobalDb()
@@ -199,6 +201,10 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
 // 邮箱格式校验
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase()
 }
 
 // 发送前检查：同一邮箱是否刚发过（第二层防护）
@@ -323,7 +329,8 @@ app.use('/auth', createRateLimitMiddleware(globalLimiter))
 
 // POST /auth/register — 发送验证码
 app.post('/auth/register', createRateLimitMiddleware(sendCodeLimiter), async (req, res) => {
-  const { email, password } = req.body
+  const email = normalizeEmail(req.body.email)
+  const { password } = req.body
   const globalDb = getGlobalDb()
 
   try {
@@ -358,7 +365,8 @@ app.post('/auth/register', createRateLimitMiddleware(sendCodeLimiter), async (re
 
 // POST /auth/verify-email — 验证码 → 创建用户
 app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (req, res) => {
-  const { email, password, code } = req.body
+  const email = normalizeEmail(req.body.email)
+  const { password, code } = req.body
   const clientIp = getClientIp(req)
   const globalDb = getGlobalDb()
 
@@ -439,7 +447,8 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
 
 // POST /auth/login — 密码登录
 app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res) => {
-  const { email, password } = req.body
+  const email = normalizeEmail(req.body.email)
+  const { password } = req.body
   const globalDb = getGlobalDb()
 
   try {
@@ -811,7 +820,7 @@ app.post('/api/user/send-reset-code', async (req, res) => {
     const code = generateCode(6)
     storeCode(user.email, code, 'reset_password')
 
-    await sendVerificationEmail(user.email, code)
+    await sendVerificationEmail(user.email, code, { purpose: 'reset' })
 
     res.json({ success: true, message: '验证码已发送' })
   } catch (err) {

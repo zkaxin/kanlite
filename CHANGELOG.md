@@ -7,6 +7,20 @@
 
 ---
 
+## [1.0.2] - 2026-05-24
+
+### 修复
+
+- **PBKDF2 盐值编码对齐**：前端 `deriveDbKey()` 中 `enc.encode(salt)` 改为 `hexToBytes(salt)`，与服务端 `Buffer.from(salt, 'hex')` 对齐，解决新用户注册后无法解密数据库的问题（LoginView / RegisterView / SettingsView 三处）
+- **db-factory.js pragma 顺序**：`getUserDb()` 中加密数据库先设 `cipher`+`key` 再设 `WAL`，避免 SQLCipher 加密库读取失败
+- **auth.js 错误码区分**：`authMiddleware` / `identityMiddleware` 的 catch 块区分 JWT 错误（401）和数据库错误（500），避免误导性 401 导致前端 refresh 无限循环
+- **db-factory.js 资源泄漏修复**：`isDbEncrypted()` 的 catch 块中添加 `testDb.close()`，避免数据库连接泄漏
+- **email.js 邮件 purpose 参数**：`send-reset-code` 端点调用 `sendVerificationEmail` 时补充 `{ purpose: 'reset' }` 参数
+- **index.js normalizeEmail**：注册/登录/验证码校验时统一 `normalizeEmail()`，避免邮箱大小写不一致导致的问题
+- **index.js Google OAuth callback URL**：支持环境变量 `OAUTH_CALLBACK_BASE_URL` 动态配置回调地址，避免生产环境 callback URL 不匹配
+
+---
+
 ## [1.0.1] - 2026-05-23
 
 ### 新增

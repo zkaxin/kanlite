@@ -3,6 +3,7 @@
  * 从 Authorization: Bearer <token> 中解析用户身份
  * 注入 req.userId / req.userEmail / req.globalDb / req.userDb
  */
+import 'dotenv/config'
 import jwt from 'jsonwebtoken'
 import { getGlobalDb, getUserDb } from '../db-factory.js'
 
@@ -117,7 +118,12 @@ export function authMiddleware(req, res, next) {
     req.userDb = getUserDb(payload.sub, dbKey)
     next()
   } catch (err) {
-    res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
+    // 区分 JWT 错误（401）和数据库/其他错误（500）
+    if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.name === 'NotBeforeError') {
+      return res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
+    }
+    console.error('[authMiddleware] 非 JWT 错误:', err.message)
+    return res.status(500).json({ success: false, message: `服务异常: ${err.message}` })
   }
 }
 
@@ -136,8 +142,12 @@ export function identityMiddleware(req, res, next) {
     req.userEmail = payload.email
     req.globalDb = getGlobalDb()
     next()
-  } catch {
-    res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
+  } catch (err) {
+    if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.name === 'NotBeforeError') {
+      return res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
+    }
+    console.error('[identityMiddleware] 非 JWT 错误:', err.message)
+    return res.status(500).json({ success: false, message: `服务异常: ${err.message}` })
   }
 }
 

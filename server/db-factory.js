@@ -11,6 +11,7 @@
  *
  * LRU 缓存最多持有 MAX_OPEN 个连接，淘汰时自动关闭。
  */
+import 'dotenv/config'
 import Database from 'better-sqlite3-multiple-ciphers'
 import path from 'path'
 import fs from 'fs'
@@ -83,6 +84,10 @@ export function getUserDb(userId, dbKey = null) {
   if (dbKey) {
     db.pragma(`cipher='sqlcipher'`)
     db.pragma(`key="${dbKey}"`)
+  } else if (fs.existsSync(dbPath) && isDbEncrypted(dbPath)) {
+    // 加密数据库但没有提供密钥 → 立即报错，避免后续 WAL pragma 崩溃
+    db.close()
+    throw new Error('数据库已加密，需要提供解密密钥（X-DB-Key header 缺失或为空）')
   }
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
@@ -99,13 +104,17 @@ export function getUserDb(userId, dbKey = null) {
  */
 function isDbEncrypted(dbPath) {
   if (!fs.existsSync(dbPath)) return false
+  let testDb = null
   try {
-    const testDb = new Database(dbPath, { readonly: true })
+    testDb = new Database(dbPath, { readonly: true })
     testDb.pragma('integrity_check')
-    testDb.close()
     return false  // 明文，可以正常读取
   } catch {
     return true   // 加密，读取失败
+  } finally {
+    if (testDb) {
+      try { testDb.close() } catch {}
+    }
   }
 }
 

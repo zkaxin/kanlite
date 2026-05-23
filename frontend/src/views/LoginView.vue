@@ -72,6 +72,15 @@ const password = ref('')
 const errorMsg = ref('')
 const loading = ref(false)
 
+/** hex 字符串 → Uint8Array（与服务端 Buffer.from(salt, 'hex') 对齐） */
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < hex.length; i += 2) {
+    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16)
+  }
+  return bytes
+}
+
 /** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
 async function deriveDbKey(password, salt) {
   const enc = new TextEncoder()
@@ -79,7 +88,7 @@ async function deriveDbKey(password, salt) {
     'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
   )
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: hexToBytes(salt), iterations: 10000, hash: 'SHA-256' },
     keyMaterial, 256
   )
   return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
@@ -91,7 +100,8 @@ async function handleLogin() {
 
   try {
     // 先调登录，获取 db_key_salt
-    const result = await auth.login(email.value, password.value)
+    const loginEmail = email.value.trim().toLowerCase()
+    const result = await auth.login(loginEmail, password.value)
 
     // 如果返回了 db_key_salt（email 用户），派生 db_key 存入 store
     if (result.db_key_salt) {
