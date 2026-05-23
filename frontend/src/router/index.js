@@ -5,12 +5,31 @@ import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import OAuthCallback from '../views/OAuthCallback.vue'
 import SettingsView from '../views/SettingsView.vue'
+import BlogView from '../views/BlogView.vue'
+import KnowledgeView from '../views/KnowledgeView.vue'
+import ChangelogView from '../views/ChangelogView.vue'
+import { getLastKanbanProjectId } from '../utils/lastKanbanProject.js'
 
 const routes = [
   {
     path: '/',
     name: 'Landing',
     component: LandingPage
+  },
+  {
+    path: '/blog/:slug?',
+    name: 'Blog',
+    component: BlogView
+  },
+  {
+    path: '/knowledge/:slug?',
+    name: 'Knowledge',
+    component: KnowledgeView
+  },
+  {
+    path: '/changelog',
+    name: 'Changelog',
+    component: ChangelogView
   },
   {
     path: '/login',
@@ -68,6 +87,14 @@ router.beforeEach(async (to, from, next) => {
   // 已登录用户访问登录/注册页，跳转到看板
   if (to.meta.guest && auth.isLoggedIn) {
     return next('/kanban')
+  }
+
+  // 进入看板但未指定项目时，恢复用户离开看板前所在项目
+  if (to.name === 'Kanban' && !to.params.projectId && auth.isLoggedIn) {
+    const lastProjectId = getLastKanbanProjectId()
+    if (lastProjectId) {
+      return next({ name: 'Kanban', params: { projectId: lastProjectId }, replace: true })
+    }
   }
 
   next()

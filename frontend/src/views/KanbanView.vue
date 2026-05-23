@@ -104,6 +104,7 @@ import ProjectModal from '../components/ProjectModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
 import { projectApi, taskApi, exportData, sprintApi, commentApi } from '../api'
+import { clearLastKanbanProjectId, setLastKanbanProjectId } from '../utils/lastKanbanProject.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -218,10 +219,12 @@ const loadProjects = async () => {
     if (data.data.length > 0 && !currentProjectId.value) {
       // 优先从路由参数恢复项目
       const routeId = route.params.projectId || null
-      const targetId = routeId && data.data.find(p => p.id === routeId)
-        ? routeId
-        : data.data[0].id
+      const hasRouteProject = routeId && data.data.find(p => p.id === routeId)
+      const targetId = hasRouteProject ? routeId : data.data[0].id
       await selectProject(targetId, true)
+      if (!hasRouteProject) {
+        router.replace({ name: 'Kanban', params: { projectId: targetId } })
+      }
     }
   } catch (e) {
     toast.value?.show('加载项目失败，请确认后端服务已启动', 'error')
@@ -232,6 +235,7 @@ const selectProject = async (id, isInit = false) => {
   // 切换项目时重置 Sprint 状态，让 loadSprints 自动选最新
   selectedSprintId.value = null
   currentProjectId.value = id
+  setLastKanbanProjectId(id)
   if (!isInit) {
     router.replace({ name: 'Kanban', params: { projectId: id } })
   }
@@ -306,6 +310,7 @@ const deleteProject = async (proj) => {
       if (projects.value.length > 0) {
         await selectProject(projects.value[0].id)
       } else {
+        clearLastKanbanProjectId()
         router.replace({ name: 'Kanban' })
       }
     }

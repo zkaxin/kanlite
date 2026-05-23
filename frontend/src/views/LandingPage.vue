@@ -3,9 +3,35 @@
     <!-- 统一导航栏 -->
     <nav class="landing-nav">
       <div class="nav-inner">
-        <div class="nav-logo">
-          <img src="/kanlite-logo.png" alt="KanLite" class="nav-logo-img">
-          <span class="logo-text">轻看板</span>
+        <div class="nav-left">
+          <button class="nav-logo" title="首页" @click="goHomeIndex">
+            <img src="/kanlite-logo.png" alt="KanLite" class="nav-logo-img">
+            <span class="logo-text">轻看板</span>
+          </button>
+          <div class="nav-menu">
+            <button class="nav-link nav-link-button" @click="goHomeIndex">首页</button>
+            <router-link to="/blog" class="nav-link">博客</router-link>
+            <div
+              class="knowledge-switcher"
+              :class="{ 'has-open': showKnowledgeDropdown }"
+              ref="knowledgeRef"
+              @mouseenter="showKnowledgeDropdown = true"
+              @mouseleave="showKnowledgeDropdown = false"
+            >
+              <button class="nav-link nav-link-button" @focus="showKnowledgeDropdown = true">
+                知识库
+              </button>
+              <transition name="dropdown">
+                <div v-if="showKnowledgeDropdown" class="knowledge-dropdown">
+                  <div class="switcher-option" @click="goKnowledgeArticle('what-is-scrum')">
+                    <span class="option-label">什么是Scrum？</span>
+                    <i class="bi bi-arrow-right-short option-check"></i>
+                  </div>
+                </div>
+              </transition>
+            </div>
+            <router-link to="/changelog" class="nav-link">版本更新</router-link>
+          </div>
         </div>
         <div class="nav-actions">
           <!-- 版本切换 -->
@@ -45,6 +71,7 @@
       <LandingV1 v-if="currentVersion === 'v1'" key="v1" />
       <LandingV2 v-else-if="currentVersion === 'v2'" key="v2" />
       <LandingV3 v-else-if="currentVersion === 'v3'" key="v3" />
+      <LandingV4 v-else-if="currentVersion === 'v4'" key="v4" @go-kanban="goKanban" />
     </transition>
   </div>
 </template>
@@ -55,14 +82,18 @@ import { useRouter } from 'vue-router'
 import LandingV1 from '../components/LandingV1.vue'
 import LandingV2 from '../components/LandingV2.vue'
 import LandingV3 from '../components/LandingV3.vue'
+import LandingV4 from '../components/LandingV4.vue'
 
 const router = useRouter()
 
-const currentVersion = ref('v3')
+const currentVersion = ref('v4')
 const showDropdown = ref(false)
+const showKnowledgeDropdown = ref(false)
 const switcherRef = ref(null)
+const knowledgeRef = ref(null)
 
 const versions = [
+  { key: 'v4', label: 'v1.0.0 正式版上线' },
   { key: 'v3', label: 'v0.16.0 一人一库' },
   { key: 'v2', label: 'v0.7.0 Sprint 迭代' },
   { key: 'v1', label: 'v0.2.0 基础看板' }
@@ -77,14 +108,30 @@ const selectVersion = (key) => {
   showDropdown.value = false
 }
 
+const goKnowledgeArticle = (slug) => {
+  showKnowledgeDropdown.value = false
+  router.push(`/knowledge/${slug}`)
+}
+
 const goKanban = () => {
   router.push('/kanban')
+}
+
+const goHomeIndex = () => {
+  currentVersion.value = 'v4'
+  showDropdown.value = false
+  showKnowledgeDropdown.value = false
+  router.push('/')
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 // 点击外部关闭下拉
 const handleClickOutside = (e) => {
   if (switcherRef.value && !switcherRef.value.contains(e.target)) {
     showDropdown.value = false
+  }
+  if (knowledgeRef.value && !knowledgeRef.value.contains(e.target)) {
+    showKnowledgeDropdown.value = false
   }
 }
 
@@ -123,12 +170,29 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 24px;
+}
+
+.nav-left {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 44px;
 }
 
 .nav-logo {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.nav-logo:hover .logo-text {
+  color: var(--accent);
 }
 
 .nav-logo-img {
@@ -149,6 +213,69 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+  margin-left: auto;
+}
+
+.nav-menu {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+  transition: var(--transition);
+}
+
+.nav-link:hover {
+  background: rgba(98, 57, 246, 0.06);
+  color: var(--accent);
+}
+
+.nav-link-button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.knowledge-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.knowledge-switcher::after {
+  content: "";
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 100%;
+  height: 14px;
+}
+
+.knowledge-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  min-width: 178px;
+  transform: translateX(-50%);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.04);
+  padding: 6px;
+  z-index: 300;
 }
 
 /* ==================== 版本切换（内嵌导航栏） ==================== */
@@ -206,7 +333,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 180px;
+  min-width: 210px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
@@ -268,6 +395,14 @@ onBeforeUnmount(() => {
   transform: translateY(-4px) scale(0.98);
 }
 
+.knowledge-dropdown.dropdown-enter-from {
+  transform: translateX(-50%) translateY(-6px) scale(0.97);
+}
+
+.knowledge-dropdown.dropdown-leave-to {
+  transform: translateX(-50%) translateY(-4px) scale(0.98);
+}
+
 /* ==================== 进入看板按钮 ==================== */
 .nav-btn {
   display: flex;
@@ -306,6 +441,14 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .nav-inner {
     padding: 0 16px;
+  }
+
+  .nav-left {
+    gap: 18px;
+  }
+
+  .nav-menu {
+    display: none;
   }
 
   .nav-actions {

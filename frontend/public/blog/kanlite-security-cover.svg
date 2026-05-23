@@ -1,0 +1,39 @@
+<svg width="1200" height="675" viewBox="0 0 1200 675" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1200" height="675" fill="#F5F7FD"/>
+  <rect x="72" y="72" width="1056" height="531" rx="32" fill="#FFFFFF"/>
+  <rect x="72" y="72" width="1056" height="531" rx="32" stroke="#E4E8F5" stroke-width="2"/>
+  <rect x="128" y="124" width="944" height="92" rx="22" fill="#101828"/>
+  <circle cx="171" cy="170" r="10" fill="#15C47E"/>
+  <circle cx="203" cy="170" r="10" fill="#F5B14C"/>
+  <circle cx="235" cy="170" r="10" fill="#F06464"/>
+  <rect x="292" y="156" width="276" height="28" rx="14" fill="#F5F7FD" fill-opacity="0.14"/>
+  <rect x="704" y="152" width="120" height="36" rx="18" fill="#15C47E"/>
+  <rect x="842" y="152" width="132" height="36" rx="18" fill="#297AF2"/>
+  <rect x="128" y="254" width="265" height="244" rx="24" fill="#F8FAFF" stroke="#E4E8F5" stroke-width="2"/>
+  <rect x="467" y="254" width="265" height="244" rx="24" fill="#F8FAFF" stroke="#E4E8F5" stroke-width="2"/>
+  <rect x="807" y="254" width="265" height="244" rx="24" fill="#F8FAFF" stroke="#E4E8F5" stroke-width="2"/>
+  <rect x="168" y="298" width="96" height="16" rx="8" fill="#A9B2C7"/>
+  <rect x="168" y="338" width="184" height="18" rx="9" fill="#101828"/>
+  <rect x="168" y="373" width="150" height="14" rx="7" fill="#CBD3E4"/>
+  <rect x="168" y="429" width="64" height="64" rx="18" fill="#15C47E" fill-opacity="0.14"/>
+  <path d="M184 462L199 477L220 448" stroke="#15C47E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="507" y="298" width="120" height="16" rx="8" fill="#A9B2C7"/>
+  <rect x="507" y="338" width="178" height="18" rx="9" fill="#101828"/>
+  <rect x="507" y="373" width="146" height="14" rx="7" fill="#CBD3E4"/>
+  <rect x="544" y="420" width="112" height="86" rx="26" fill="#6239F6" fill-opacity="0.12"/>
+  <path d="M600 392C625 392 645 412 645 437V457C645 482 625 502 600 502C575 502 555 482 555 457V437C555 412 575 392 600 392Z" stroke="#6239F6" stroke-width="12"/>
+  <path d="M576 434V406C576 393 587 382 600 382C613 382 624 393 624 406V434" stroke="#6239F6" stroke-width="12" stroke-linecap="round"/>
+  <rect x="847" y="298" width="108" height="16" rx="8" fill="#A9B2C7"/>
+  <rect x="847" y="338" width="184" height="18" rx="9" fill="#101828"/>
+  <rect x="847" y="373" width="155" height="14" rx="7" fill="#CBD3E4"/>
+  <rect x="866" y="428" width="48" height="48" rx="14" fill="#297AF2" fill-opacity="0.16"/>
+  <rect x="922" y="428" width="48" height="48" rx="14" fill="#15C47E" fill-opacity="0.16"/>
+  <rect x="978" y="428" width="48" height="48" rx="14" fill="#6239F6" fill-opacity="0.16"/>
+  <path d="M888 452H892" stroke="#297AF2" stroke-width="8" stroke-linecap="round"/>
+  <path d="M944 452H948" stroke="#15C47E" stroke-width="8" stroke-linecap="round"/>
+  <path d="M1000 452H1004" stroke="#6239F6" stroke-width="8" stroke-linecap="round"/>
+  <path d="M393 376H467" stroke="#CBD3E4" stroke-width="4" stroke-dasharray="8 10"/>
+  <path d="M732 376H807" stroke="#CBD3E4" stroke-width="4" stroke-dasharray="8 10"/>
+  <text x="128" y="566" fill="#101828" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="36" font-weight="700">KanLite Security Design</text>
+  <text x="128" y="596" fill="#667085" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="18" font-weight="500">privacy first · per-user database · SQLCipher encryption</text>
+</svg>
