@@ -2,7 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
-import { mkdirSync, existsSync, readFileSync, renameSync } from 'fs'
+import { mkdirSync, existsSync, readFileSync, renameSync, readdirSync, statSync } from 'fs'
 import dotenv from 'dotenv'
 import cookieParser from 'cookie-parser'
 import bcrypt from 'bcryptjs'
@@ -31,7 +31,7 @@ import rateLimitMiddleware from './rate-limit.js'
 import { generateCode, sendVerificationEmail, safeCompare } from './email.js'
 import {
   signAccessToken, storeRefreshToken, revokeRefreshToken,
-  verifyRefreshToken, authMiddleware
+  verifyRefreshToken, authMiddleware, adminMiddleware
 } from './middleware/auth.js'
 import {
   verifyProjectOwner, verifyTaskOwner,
@@ -41,6 +41,8 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = 3001
+const DATA_DIR = process.env.DATA_DIR || join(__dirname, 'data')
+const USERS_DIR = join(DATA_DIR, 'users')
 
 // ==================== Cookie 工具 ====================
 /**
@@ -569,6 +571,154 @@ app.post('/auth/claim-legacy', authMiddleware, (req, res) => {
     success: true,
     claimed: 0,
     message: '历史数据已在系统升级时自动完成迁移'
+  })
+})
+
+// ==================== 管理员 Dashboard（仅账号与平台统计，不读取用户业务明文）====================
+function dateKey(value) {
+  return new Date(value).toISOString().slice(0, 10)
+}
+
+function maskEmail(email = '') {
+  const [name, domain] = String(email).split('@')
+  if (!domain) return email
+  const visible = name.length <= 2 ? name[0] || '' : `${name.slice(0, 2)}***`
+  return `${visible}@${domain}`
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
+function getUserDbFileStats() {
+  if (!existsSync(USERS_DIR)) {
+    return { files: [], totalBytes: 0 }
+  }
+  const files = readdirSync(USERS_DIR)
+    .filter(name => /^u_.+\.db$/.test(name))
+    .map(name => {
+      const filePath = join(USERS_DIR, name)
+      const stat = statSync(filePath)
+      const userId = name.replace(/^u_/, '').replace(/\.db$/, '')
+      return {
+        user_id: userId,
+        filename: name,
+        size_bytes: stat.size,
+        size_label: formatBytes(stat.size),
+        updated_at: stat.mtime.toISOString()
+      }
+    })
+  const totalBytes = files.reduce((sum, file) => sum + file.size_bytes, 0)
+  return { files, totalBytes }
+}
+
+app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
+  const globalDb = req.globalDb
+  const now = new Date()
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000)
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000)
+
+  const users = globalDb.prepare(`
+    SELECT id, email, display_name, provider, email_verified, created_at, updated_at
+    FROM users
+    ORDER BY created_at DESC
+  `).all()
+
+  const refreshStats = globalDb.prepare(`
+    SELECT
+      COUNT(*) as total,
+      SUM(CASE WHEN expires_at > ? THEN 1 ELSE 0 END) as active,
+      SUM(CASE WHEN expires_at <= ? THEN 1 ELSE 0 END) as expired
+    FROM refresh_tokens
+  `).get(now.toISOString(), now.toISOString())
+
+  const verifyCodeStats = globalDb.prepare(`
+    SELECT
+      COUNT(*) as total,
+      SUM(CASE WHEN used = 0 AND expires_at > ? THEN 1 ELSE 0 END) as active,
+      SUM(CASE WHEN used = 1 THEN 1 ELSE 0 END) as used
+    FROM email_verify_codes
+  `).get(now.toISOString())
+
+  const dbFiles = getUserDbFileStats()
+  const dbFileMap = new Map(dbFiles.files.map(file => [file.user_id, file]))
+
+  const providerCounts = users.reduce((acc, user) => {
+    const key = user.provider || 'email'
+    acc[key] = (acc[key] || 0) + 1
+    return acc
+  }, {})
+
+  const registrationTrend = []
+  for (let i = 13; i >= 0; i -= 1) {
+    const day = new Date(Date.now() - i * 24 * 3600 * 1000)
+    const key = dateKey(day)
+    registrationTrend.push({
+      date: key,
+      count: users.filter(user => dateKey(user.created_at) === key).length
+    })
+  }
+
+  const enrichedUsers = users.slice(0, 12).map(user => {
+    const dbFile = dbFileMap.get(user.id)
+    return {
+      id: user.id,
+      email: maskEmail(user.email),
+      display_name: user.display_name || '',
+      provider: user.provider || 'email',
+      email_verified: !!user.email_verified,
+      created_at: user.created_at,
+      db_exists: !!dbFile,
+      db_size_label: dbFile?.size_label || '0 B'
+    }
+  })
+
+  res.json({
+    success: true,
+    data: {
+      configured_admin: req.userEmail,
+      summary: {
+        total_users: users.length,
+        email_users: providerCounts.email || 0,
+        google_users: providerCounts.google || 0,
+        verified_users: users.filter(user => !!user.email_verified).length,
+        unverified_users: users.filter(user => !user.email_verified).length,
+        new_today: users.filter(user => new Date(user.created_at) >= todayStart).length,
+        new_7_days: users.filter(user => new Date(user.created_at) >= sevenDaysAgo).length,
+        new_30_days: users.filter(user => new Date(user.created_at) >= thirtyDaysAgo).length,
+        active_refresh_tokens: refreshStats.active || 0,
+        user_db_files: dbFiles.files.length,
+        user_db_total_size: formatBytes(dbFiles.totalBytes)
+      },
+      provider_counts: providerCounts,
+      refresh_tokens: {
+        total: refreshStats.total || 0,
+        active: refreshStats.active || 0,
+        expired: refreshStats.expired || 0
+      },
+      verify_codes: {
+        total: verifyCodeStats.total || 0,
+        active: verifyCodeStats.active || 0,
+        used: verifyCodeStats.used || 0
+      },
+      registration_trend: registrationTrend,
+      recent_users: enrichedUsers,
+      storage: {
+        files: dbFiles.files.length,
+        total_bytes: dbFiles.totalBytes,
+        total_label: formatBytes(dbFiles.totalBytes),
+        average_label: formatBytes(dbFiles.files.length ? Math.round(dbFiles.totalBytes / dbFiles.files.length) : 0)
+      }
+    }
   })
 })
 

@@ -120,3 +120,39 @@ export function authMiddleware(req, res, next) {
     res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
   }
 }
+
+/**
+ * 仅验证身份，不打开用户业务库。
+ * 用于管理员等只需要 global.db 的接口，避免无意义地触碰用户加密库。
+ */
+export function identityMiddleware(req, res, next) {
+  const header = req.headers.authorization
+  if (!header?.startsWith('Bearer ')) {
+    return res.status(401).json({ success: false, message: '未登录' })
+  }
+  try {
+    const payload = jwt.verify(header.slice(7), JWT_SECRET)
+    req.userId = payload.sub
+    req.userEmail = payload.email
+    req.globalDb = getGlobalDb()
+    next()
+  } catch {
+    res.status(401).json({ success: false, message: 'token 已过期，请重新登录' })
+  }
+}
+
+export function adminMiddleware(req, res, next) {
+  identityMiddleware(req, res, () => {
+    const admins = (process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map(email => email.trim().toLowerCase())
+      .filter(Boolean)
+    if (!admins.length) {
+      return res.status(403).json({ success: false, message: '管理员未配置，请设置 ADMIN_EMAILS' })
+    }
+    if (!admins.includes(String(req.userEmail || '').toLowerCase())) {
+      return res.status(403).json({ success: false, message: '无管理员权限' })
+    }
+    next()
+  })
+}

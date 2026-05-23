@@ -91,6 +91,10 @@
               <i class="bi bi-gear"></i>
               个人设置
             </button>
+            <button v-if="isAdminUser" class="user-menu-item" @click="goAdminDashboard">
+              <i class="bi bi-speedometer2"></i>
+              管理员 Dashboard
+            </button>
             <button class="user-menu-item logout" @click="handleLogout">
               <i class="bi bi-box-arrow-right"></i>
               退出登录
@@ -264,6 +268,7 @@ import { useRouter } from 'vue-router'
 import Sortable from 'sortablejs'
 import KanbanColumn from './KanbanColumn.vue'
 import { useAuthStore } from '../stores/auth.js'
+import { isAdminEmail } from '../utils/admin.js'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -274,6 +279,7 @@ const avatarLetter = computed(() => auth.avatarLetter)
 const displayName = computed(() => auth.displayName)
 const userEmail = computed(() => auth.user?.email || '')
 const userAvatarUrl = computed(() => auth.user?.avatar_url || '')
+const isAdminUser = computed(() => isAdminEmail(userEmail.value))
 
 const userAvatarStyle = computed(() => ({
   background: userAvatarUrl.value ? 'none' : `linear-gradient(135deg, ${avatarColors.value[0]}, ${avatarColors.value[1]})`
@@ -305,6 +311,11 @@ const handleLogout = async () => {
 const goSettings = () => {
   showUserMenu.value = false
   router.push('/settings')
+}
+
+const goAdminDashboard = () => {
+  showUserMenu.value = false
+  router.push('/admin/dashboard')
 }
 
 import ConfirmModal from './ConfirmModal.vue'

@@ -154,6 +154,11 @@ export const userApi = {
   changePassword: (data) => http.put('/user/password', data)
 }
 
+// 管理员 Dashboard（仅平台账号与存储元信息）
+export const adminApi = {
+  getDashboard: () => http.get('/admin/dashboard')
+}
+
 // 评论接口
 export const commentApi = {
   getByTask: (taskId) => http.get(`/tasks/${taskId}/comments`),

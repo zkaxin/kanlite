@@ -31,6 +31,7 @@
               </transition>
             </div>
             <router-link to="/changelog" class="nav-link">版本更新</router-link>
+            <router-link to="/about" class="nav-link">关于</router-link>
           </div>
         </div>
         <div class="nav-actions">

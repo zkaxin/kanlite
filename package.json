@@ -1,6 +1,6 @@
 {
   "name": "axin-kanban",
-  "version": "0.12.0",
+  "version": "1.0.1",
   "description": "KanLite - 极简个人多项目管理看板",
   "scripts": {
     "install:all": "cd server && npm install && cd ../frontend && npm install",

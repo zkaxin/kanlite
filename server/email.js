@@ -1,15 +1,25 @@
 /**
  * 邮件发送模块
- * v0.13.0: 开发环境 console.log，生产环境走 Resend API
+ * 开发环境 console.log，生产环境走 Brevo Transactional Email API
  */
 import crypto from 'crypto'
-import { Resend } from 'resend'
 
-// Resend 客户端（懒初始化）
-function getResendClient() {
-  const apiKey = process.env.RESEND_API_KEY
-  if (!apiKey) return null
-  return new Resend(apiKey)
+function getBrevoApiKey() {
+  return process.env.BREVO_API_KEY || process.env.BREVOAPIKEY || process.env.brevoapikey || ''
+}
+
+function parseMailFrom(value = '') {
+  const match = value.match(/^(.*?)\s*<([^>]+)>$/)
+  if (match) {
+    return {
+      name: match[1].trim() || 'KanLite',
+      email: match[2].trim()
+    }
+  }
+  return {
+    name: 'KanLite',
+    email: value.trim()
+  }
 }
 
 /**
@@ -27,7 +37,7 @@ export function generateCode(digits = 6) {
 /**
  * 发送验证码邮件
  * - dev: console.log 打印验证码
- * - prod: 通过 Resend API 发送真实邮件
+ * - prod: 通过 Brevo API 发送真实邮件
  *
  * @param {string} email - 收件人邮箱
  * @param {string} code - 6位数字验证码
@@ -41,13 +51,17 @@ export async function sendVerificationEmail(email, code, options = {}) {
     return { success: true }
   }
 
-  // 生产环境：通过 Resend 发送
-  const resend = getResendClient()
-  if (!resend) {
-    throw new Error('邮件服务未配置：请设置 RESEND_API_KEY 环境变量')
+  // 生产环境：通过 Brevo 发送
+  const brevoApiKey = getBrevoApiKey()
+  if (!brevoApiKey) {
+    throw new Error('邮件服务未配置：请设置 BREVO_API_KEY 环境变量')
   }
 
-  const MAIL_FROM = process.env.MAIL_FROM || 'KanLite <onboarding@resend.dev>'
+  const MAIL_FROM = process.env.MAIL_FROM || 'KanLite <noreply@kanlite.xyz>'
+  const sender = parseMailFrom(MAIL_FROM)
+  if (!sender.email) {
+    throw new Error('邮件服务未配置：请设置 MAIL_FROM 发件邮箱')
+  }
 
   const html = `
     <div style="font-family:sans-serif;max-width:480px;margin:40px auto">
@@ -65,25 +79,34 @@ export async function sendVerificationEmail(email, code, options = {}) {
   const text = `您的 KanLite 验证码是：${code}，10分钟内有效。如果这不是您的操作，请忽略此邮件。`
 
   try {
-    const { data, error } = await resend.emails.send({
-      from: MAIL_FROM,
-      to: [email],
-      subject: options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码',
-      html,
-      text
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'accept': 'application/json',
+        'api-key': brevoApiKey,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email }],
+        subject: options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码',
+        htmlContent: html,
+        textContent: text
+      })
     })
 
-    if (error) {
-      console.error('Resend 发送失败:', error)
-      throw new Error('邮件发送失败: ' + (error.message || '未知错误'))
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const message = data.message || data.error || `HTTP ${response.status}`
+      console.error('Brevo 发送失败:', data)
+      throw new Error('邮件发送失败: ' + message)
     }
 
-    console.log(`✅ 邮件已发送至 ${email}, messageId: ${data?.id}`)
-    return { success: true, id: data?.id }
+    console.log(`✅ 邮件已发送至 ${email}, messageId: ${data?.messageId || data?.id || '-'}`)
+    return { success: true, id: data?.messageId || data?.id }
   } catch (err) {
-    // 包装非 Resend 错误
     if (!err.message.includes('邮件发送失败')) {
-      console.error('Resend 调用异常:', err)
+      console.error('Brevo 调用异常:', err)
       throw new Error('邮件服务暂时不可用，请稍后重试')
     }
     throw err

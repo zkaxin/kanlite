@@ -8,6 +8,8 @@ import SettingsView from '../views/SettingsView.vue'
 import BlogView from '../views/BlogView.vue'
 import KnowledgeView from '../views/KnowledgeView.vue'
 import ChangelogView from '../views/ChangelogView.vue'
+import AdminDashboardView from '../views/AdminDashboardView.vue'
+import AboutView from '../views/AboutView.vue'
 import { getLastKanbanProjectId } from '../utils/lastKanbanProject.js'
 
 const routes = [
@@ -30,6 +32,17 @@ const routes = [
     path: '/changelog',
     name: 'Changelog',
     component: ChangelogView
+  },
+  {
+    path: '/about',
+    name: 'About',
+    component: AboutView
+  },
+  {
+    path: '/admin/dashboard',
+    name: 'AdminDashboard',
+    component: AdminDashboardView,
+    meta: { requiresAuth: true }
   },
   {
     path: '/login',
