@@ -133,10 +133,11 @@
               <input
                 v-model="pwd.new_password"
                 type="password"
-                placeholder="请输入新密码（至少8位，含大小写字母+数字）"
+                placeholder="请输入新密码"
                 class="form-input"
                 autocomplete="new-password"
               />
+              <p class="form-hint">至少 8 位，需同时包含大写字母、小写字母和数字</p>
             </div>
 
             <div class="form-row">
@@ -236,17 +237,25 @@ function hexToBytes(hex) {
   return bytes
 }
 
-/** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
+/** 派生新旧两版 db_key（逗号分隔），向后兼容老用户数据库 */
 async function deriveDbKey(password, salt) {
   const enc = new TextEncoder()
   const keyMaterial = await crypto.subtle.importKey(
     'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
   )
-  const bits = await crypto.subtle.deriveBits(
+  // v1.0.2+ 新密钥（hex 解码 salt）
+  const newBits = await crypto.subtle.deriveBits(
     { name: 'PBKDF2', salt: hexToBytes(salt), iterations: 10000, hash: 'SHA-256' },
     keyMaterial, 256
   )
-  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  const newKey = Array.from(new Uint8Array(newBits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  // 旧密钥（UTF-8 编码 salt，向后兼容老用户）
+  const oldBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    keyMaterial, 256
+  )
+  const oldKey = Array.from(new Uint8Array(oldBits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  return `${newKey},${oldKey}`
 }
 
 const loaded = ref(false)
@@ -538,19 +547,15 @@ async function changePassword() {
   }
 
   try {
-    const result = await userApi.changePassword({
+    await userApi.changePassword({
       code: pwd.code,
       new_password: pwd.new_password
     })
-    toast.value?.show('密码修改成功', 'success')
-
-    // 用新密码 + 新 salt 派生新的 db_key（服务端返回新的 db_key_salt）
-    if (result.data?.db_key_salt) {
-      const dbKey = await deriveDbKey(pwd.new_password, result.data.db_key_salt)
-      auth.setDbKey(dbKey)
-    }
-
-    setTimeout(() => { location.reload() }, 1500)
+    toast.value?.show('密码修改成功，请使用新密码重新登录', 'success')
+    auth.clearAuth()
+    setTimeout(() => {
+      router.push('/login')
+    }, 900)
   } catch (err) {
     const msg = err.response?.data?.message || err.message || '修改失败'
     toast.value?.show(msg, 'error')

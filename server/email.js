@@ -1,13 +1,14 @@
 /**
  * 邮件发送模块
- * 开发环境 console.log，生产环境优先走 Brevo SMTP
+ * 生产环境通过 Brevo API 发送验证码邮件
+ * 可选配置 SMTP 作为备用（SMTP_HOST/SMTP_USER/SMTP_PASS）
  */
 import 'dotenv/config'
 import crypto from 'crypto'
 import nodemailer from 'nodemailer'
 
 function getBrevoApiKey() {
-  return process.env.BREVO_API_KEY || process.env.BREVOAPIKEY || process.env.brevoapikey || ''
+  return process.env.BREVO_API_KEY || process.env.BREVOAPIKEY || ''
 }
 
 function getSmtpConfig() {
@@ -48,7 +49,7 @@ export function generateCode(digits = 6) {
 /**
  * 发送验证码邮件
  * - dev: console.log 打印验证码
- * - prod: 通过 Brevo SMTP 发送真实邮件；未配置 SMTP 时可回退到 Brevo API
+ * - prod: 通过 Brevo API 发送真实邮件；可选配置 SMTP 作为备用
  *
  * @param {string} email - 收件人邮箱
  * @param {string} code - 6位数字验证码
@@ -84,6 +85,42 @@ export async function sendVerificationEmail(email, code, options = {}) {
   const text = `您的 KanLite 验证码是：${code}，10分钟内有效。如果这不是您的操作，请忽略此邮件。`
   const subject = options.purpose === 'reset' ? '【KanLite】重置密码验证码' : '【KanLite】您的验证码'
 
+  // 优先使用 Brevo API
+  const brevoApiKey = getBrevoApiKey()
+  if (brevoApiKey) {
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'accept': 'application/json',
+          'api-key': brevoApiKey,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email }],
+          subject,
+          htmlContent: html,
+          textContent: text
+        })
+      })
+
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        const message = data.message || data.error || `HTTP ${response.status}`
+        console.error('Brevo API 发送失败:', data)
+        // 不立即抛出，尝试 SMTP 备用
+      } else {
+        console.log(`✅ 邮件已通过 Brevo API 发送至 ${email}, messageId: ${data?.messageId || data?.id || '-'}`)
+        return { success: true, id: data?.messageId || data?.id }
+      }
+    } catch (err) {
+      console.error('Brevo API 调用异常:', err)
+      // 不立即抛出，尝试 SMTP 备用
+    }
+  }
+
+  // Brevo API 失败或未配置：尝试 SMTP 备用
   const smtpConfig = getSmtpConfig()
   if (smtpConfig) {
     try {
@@ -108,53 +145,13 @@ export async function sendVerificationEmail(email, code, options = {}) {
       console.log(`✅ 邮件已通过 SMTP 发送至 ${email}, messageId: ${info.messageId || '-'}`)
       return { success: true, id: info.messageId }
     } catch (err) {
-      console.error('Brevo SMTP 发送失败:', err)
+      console.error('SMTP 备用发送失败:', err)
       throw new Error('邮件服务暂时不可用，请稍后重试')
     }
   }
 
-  // 兼容备用：未配置 SMTP 时通过 Brevo API 发送
-  const brevoApiKey = getBrevoApiKey()
-  if (!brevoApiKey) {
-    throw new Error('邮件服务未配置：请设置 SMTP_HOST/SMTP_USER/SMTP_PASS 或 BREVO_API_KEY')
-  }
-  if (brevoApiKey.startsWith('xsmtpsib')) {
-    throw new Error('邮件服务配置错误：当前是 Brevo SMTP key，请配置 SMTP_HOST/SMTP_USER/SMTP_PASS')
-  }
-
-  try {
-    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'accept': 'application/json',
-        'api-key': brevoApiKey,
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify({
-        sender,
-        to: [{ email }],
-        subject,
-        htmlContent: html,
-        textContent: text
-      })
-    })
-
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      const message = data.message || data.error || `HTTP ${response.status}`
-      console.error('Brevo 发送失败:', data)
-      throw new Error('邮件发送失败: ' + message)
-    }
-
-    console.log(`✅ 邮件已发送至 ${email}, messageId: ${data?.messageId || data?.id || '-'}`)
-    return { success: true, id: data?.messageId || data?.id }
-  } catch (err) {
-    if (!err.message.includes('邮件发送失败')) {
-      console.error('Brevo 调用异常:', err)
-      throw new Error('邮件服务暂时不可用，请稍后重试')
-    }
-    throw err
-  }
+  // 都失败了
+  throw new Error('邮件服务未配置：请设置 BREVO_API_KEY 或 SMTP_HOST/SMTP_USER/SMTP_PASS')
 }
 
 /**

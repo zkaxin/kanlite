@@ -3,6 +3,7 @@ import cors from 'cors'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { mkdirSync, existsSync, readFileSync, renameSync, readdirSync, statSync } from 'fs'
+import crypto from 'crypto'
 import dotenv from 'dotenv'
 import cookieParser from 'cookie-parser'
 import bcrypt from 'bcryptjs'
@@ -13,10 +14,10 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 dotenv.config()
 
 // 导入数据库工厂（一人一库）
-import { getGlobalDb, getUserDb, closeAll, initNewUserDb, evictUserCache } from './db-factory.js'
+import { getGlobalDb, getUserDb, closeAll, initNewUserDb, evictUserCache, rekeyUserDb } from './db-factory.js'
 
 // 导入密钥工具函数
-import { deriveKey, generateSalt, generateDbKey } from './helpers/db-key.js'
+import { deriveKey, generateSalt, generateDbKey, encryptDbKey, decryptDbKey } from './helpers/db-key.js'
 // 导入自定义模块
 import {
   SlidingWindowLimiter,
@@ -96,6 +97,14 @@ function genUniqueId(userDb) {
   return id
 }
 
+function hashForAnalytics(value = '') {
+  return crypto
+    .createHash('sha256')
+    .update(`${process.env.ANALYTICS_SALT || process.env.JWT_SECRET || 'kanlite'}:${value}`)
+    .digest('hex')
+    .slice(0, 32)
+}
+
 console.log(`🚀 KanLite 后端服务 (一人一库) 运行在 http://localhost:${PORT}`)
 
 // ==================== 中间件 ====================
@@ -103,14 +112,48 @@ app.use(cors())
 app.use(express.json())
 app.use(cookieParser())
 
+app.post('/api/analytics/pageview', createRateLimitMiddleware(globalLimiter), (req, res) => {
+  try {
+    const visitorId = String(req.body?.visitor_id || '').trim()
+    const path = String(req.body?.path || '/').trim().slice(0, 240)
+    const referrer = String(req.body?.referrer || '').trim().slice(0, 500)
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 500)
+
+    if (!/^[A-Za-z0-9_-]{12,80}$/.test(visitorId)) {
+      return res.status(400).json({ success: false, error: 'visitor_id 无效' })
+    }
+    if (!path.startsWith('/')) {
+      return res.status(400).json({ success: false, error: 'path 无效' })
+    }
+
+    getGlobalDb().prepare(`
+      INSERT INTO access_logs (id, visitor_id, path, referrer, user_agent, ip_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      genId(12),
+      visitorId,
+      path,
+      referrer || null,
+      userAgent || null,
+      hashForAnalytics(getClientIp(req)),
+      new Date().toISOString()
+    )
+
+    res.status(204).end()
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
+  }
+})
+
 // ==================== Passport + Google OAuth ====================
 app.use(passport.initialize())
 
 // Google OAuth 策略（仅在配置了 Client ID 时启用）
+const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
-const OAUTH_CALLBACK_BASE_URL = process.env.OAUTH_CALLBACK_BASE_URL || FRONTEND_URL
+const FRONTEND_URL = IS_PRODUCTION ? 'https://kanlite.xyz' : 'http://localhost:5173'
+const OAUTH_CALLBACK_BASE_URL = IS_PRODUCTION ? 'https://kanlite.xyz' : 'http://localhost:3001'
 const GOOGLE_CALLBACK_URL = `${OAUTH_CALLBACK_BASE_URL.replace(/\/$/, '')}/auth/google/callback`
 
 if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
@@ -183,7 +226,7 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
         VALUES (?, ?, ?, ?, 'google', ?, 1, ?, ?)
       `).run(userId, email, displayName, avatarUrl, googleId, now, serverDbKey)
 
-      // 初始化用户库（含默认项目），OAuth 用户直接用加密库创建
+      // 初始化用户库，OAuth 用户直接用加密库创建。项目由用户进入看板后手动创建。
       initNewUserDb(userId, serverDbKey)
 
       user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google', db_key_server: serverDbKey }
@@ -205,6 +248,26 @@ function isValidEmail(email) {
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase()
+}
+
+function getRecoveryProtectKey() {
+  const secret = process.env.DB_RECOVERY_SECRET || process.env.JWT_SECRET
+  if (!secret) {
+    throw new Error('缺少 DB_RECOVERY_SECRET 或 JWT_SECRET，无法保护数据库恢复密钥')
+  }
+  return crypto.createHash('sha256').update(secret).digest('hex')
+}
+
+function protectDbKey(dbKey) {
+  return encryptDbKey(dbKey, getRecoveryProtectKey())
+}
+
+function unprotectDbKey(encrypted) {
+  return decryptDbKey(encrypted, getRecoveryProtectKey())
+}
+
+function deriveLegacyKey(password, salt) {
+  return crypto.pbkdf2Sync(password, Buffer.from(salt, 'utf8'), 10000, 32, 'sha256').toString('hex')
 }
 
 // 发送前检查：同一邮箱是否刚发过（第二层防护）
@@ -415,17 +478,19 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     // 生成 db_key_salt（用于前端 PBKDF2 派生 db_key）
     const dbKeySalt = generateSalt()
 
+    // 初始化用户库。新账号不自动创建项目，由用户进入看板后手动创建。
+    // 用原始密码派生 db_key，直接创建加密库（前后端 PBKDF2 对称）
+    const initialDbKey = deriveKey(password, dbKeySalt)
+    const dbKeyRecovery = protectDbKey(initialDbKey)
+
     globalDb.prepare(`
-      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at, db_key_salt)
-      VALUES (?, ?, ?, ?, 'email', 1, ?, ?)
-    `).run(userId, email, passwordHash, email.split('@')[0], now, dbKeySalt)
+      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at, db_key_salt, db_key_recovery)
+      VALUES (?, ?, ?, ?, 'email', 1, ?, ?, ?)
+    `).run(userId, email, passwordHash, email.split('@')[0], now, dbKeySalt, dbKeyRecovery)
 
     // 标记验证码已用
     globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
 
-    // 初始化用户库（含默认项目）
-    // 用原始密码派生 db_key，直接创建加密库（前后端 PBKDF2 对称）
-    const initialDbKey = deriveKey(password, dbKeySalt)
     initNewUserDb(userId, initialDbKey)
 
     // 签发 token
@@ -470,6 +535,29 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
       return res.status(403).json({ success: false, error: '请先完成邮箱验证' })
     }
 
+    // 旧用户自动补齐 db_key_salt（用户首次登录时生成，后续请求触发自动加密迁移）
+    let dbKeySalt = user.db_key_salt
+    if (!dbKeySalt) {
+      dbKeySalt = generateSalt()
+      globalDb.prepare('UPDATE users SET db_key_salt = ? WHERE id = ?').run(dbKeySalt, user.id)
+      console.log(`[login] 为用户 ${email} 生成 db_key_salt，下次 API 请求时将自动加密数据库`)
+    }
+    if (!user.db_key_recovery && dbKeySalt) {
+      const currentDbKey = deriveKey(password, dbKeySalt)
+      const legacyDbKey = deriveLegacyKey(password, dbKeySalt)
+      try {
+        const dbForRecovery = getUserDb(user.id, `${currentDbKey},${legacyDbKey}`)
+        const workingDbKey = dbForRecovery._kanliteDbKey || currentDbKey
+        try { dbForRecovery.close() } catch {}
+        evictUserCache(user.id)
+        globalDb.prepare('UPDATE users SET db_key_recovery = ? WHERE id = ?').run(protectDbKey(workingDbKey), user.id)
+        console.log(`[login] 为用户 ${email} 补齐密码找回恢复密钥`)
+      } catch (err) {
+        evictUserCache(user.id)
+        console.warn(`[login] 用户 ${email} 恢复密钥补齐失败: ${err.message}`)
+      }
+    }
+
     // 签发 token
     const userData = { id: user.id, email: user.email, display_name: user.display_name, avatar_url: user.avatar_url }
     const accessToken = signAccessToken(userData)
@@ -482,11 +570,139 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
       data: {
         access_token: accessToken,
         user: userData,
-        db_key_salt: user.db_key_salt  // 前端用于 PBKDF2 派生 db_key
+        db_key_salt: dbKeySalt
       }
     })
   } catch (err) {
     res.status(500).json({ success: false, error: err.message })
+  }
+})
+
+// POST /auth/forgot-password — 未登录发送找回密码验证码
+app.post('/auth/forgot-password', createRateLimitMiddleware(sendCodeLimiter), async (req, res) => {
+  const email = normalizeEmail(req.body.email)
+  const globalDb = getGlobalDb()
+
+  try {
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ success: false, error: '邮箱格式无效' })
+    }
+
+    const user = globalDb.prepare('SELECT id, email, provider FROM users WHERE email = ?').get(email)
+    if (!user) {
+      return res.status(404).json({ success: false, error: '该邮箱尚未注册' })
+    }
+    if (user.provider === 'google') {
+      return res.status(400).json({ success: false, error: 'Google 登录用户请通过 Google 账号管理密码' })
+    }
+
+    checkEmailCooldown(email)
+    invalidateOldCodes(email, 'forgot_password')
+    const code = generateCode(6)
+    storeCode(email, code, 'forgot_password')
+    await sendVerificationEmail(email, code, { purpose: 'reset' })
+
+    res.json({ success: true, message: '验证码已发送' })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
+  }
+})
+
+// POST /auth/reset-password — 未登录通过验证码重置密码
+app.post('/auth/reset-password', createRateLimitMiddleware(authLimiter), async (req, res) => {
+  const email = normalizeEmail(req.body.email)
+  const { code, new_password } = req.body
+  const clientIp = getClientIp(req)
+  const globalDb = getGlobalDb()
+
+  try {
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ success: false, error: '邮箱格式无效' })
+    }
+    if (!code || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ success: false, error: '验证码为6位数字' })
+    }
+    if (!new_password || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(new_password)) {
+      return res.status(400).json({ success: false, error: '新密码至少8位，需包含大小写字母和数字' })
+    }
+
+    const user = globalDb.prepare(`
+      SELECT id, email, provider, db_key_salt, db_key_recovery
+      FROM users
+      WHERE email = ?
+    `).get(email)
+    if (!user) {
+      return res.status(404).json({ success: false, error: '该邮箱尚未注册' })
+    }
+    if (user.provider === 'google') {
+      return res.status(400).json({ success: false, error: 'Google 登录用户请通过 Google 账号管理密码' })
+    }
+
+    const record = globalDb.prepare(`
+      SELECT * FROM email_verify_codes
+      WHERE email = ? AND used = 0 AND purpose = 'forgot_password'
+      ORDER BY created_at DESC LIMIT 1
+    `).get(email)
+    if (!record) {
+      return res.status(400).json({ success: false, error: '请先获取验证码' })
+    }
+    if (Date.now() - new Date(record.expires_at).getTime() > 0) {
+      globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+      return res.status(400).json({ success: false, error: '验证码已过期，请重新获取' })
+    }
+
+    const attemptKey = `${clientIp}:${email}:forgot`
+    const attemptResult = verifyAttemptLimiter.check(attemptKey)
+    if (!attemptResult.allowed) {
+      return res.status(429).json({ success: false, error: '尝试次数过多，请15分钟后重试' })
+    }
+    if (!safeCompare(record.code, code)) {
+      const remaining = verifyAttemptLimiter.maxRequests - (attemptResult.remaining + 1)
+      return res.status(400).json({ success: false, error: `验证码错误，还剩 ${remaining} 次机会` })
+    }
+
+    const newHash = bcrypt.hashSync(new_password, 10)
+    const newSalt = generateSalt()
+    const newDbKey = deriveKey(new_password, newSalt)
+    const userDbPath = join(USERS_DIR, `u_${user.id}.db`)
+
+    if (existsSync(userDbPath)) {
+      if (user.db_key_recovery) {
+        const oldDbKey = unprotectDbKey(user.db_key_recovery)
+        rekeyUserDb(user.id, oldDbKey, newDbKey)
+      } else {
+        evictUserCache(user.id)
+        try {
+          const migratedDb = getUserDb(user.id, newDbKey)
+          try { migratedDb.close() } catch {}
+          evictUserCache(user.id)
+        } catch {
+          evictUserCache(user.id)
+          return res.status(400).json({
+            success: false,
+            error: '该账号是早期安全版本创建的账号，暂不支持自助找回，请联系管理员协助恢复'
+          })
+        }
+      }
+    } else {
+      initNewUserDb(user.id, newDbKey)
+    }
+
+    const saveReset = globalDb.transaction(() => {
+      globalDb.prepare(`
+        UPDATE users
+        SET password_hash = ?, db_key_salt = ?, db_key_recovery = ?, updated_at = ?
+        WHERE id = ?
+      `).run(newHash, newSalt, protectDbKey(newDbKey), new Date().toISOString(), user.id)
+      globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+      globalDb.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(user.id)
+    })
+    saveReset()
+    evictUserCache(user.id)
+
+    res.json({ success: true, message: '密码已重置，请使用新密码登录' })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
   }
 })
 
@@ -629,6 +845,16 @@ function getUserDbFileStats() {
   return { files, totalBytes }
 }
 
+function getVisitStats(globalDb, startDate) {
+  return globalDb.prepare(`
+    SELECT
+      COUNT(*) as pv,
+      COUNT(DISTINCT visitor_id) as uv
+    FROM access_logs
+    WHERE created_at >= ?
+  `).get(startDate.toISOString())
+}
+
 app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
   const globalDb = req.globalDb
   const now = new Date()
@@ -660,6 +886,12 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
 
   const dbFiles = getUserDbFileStats()
   const dbFileMap = new Map(dbFiles.files.map(file => [file.user_id, file]))
+  const visitToday = getVisitStats(globalDb, todayStart)
+  const visit7Days = getVisitStats(globalDb, sevenDaysAgo)
+  const visit30Days = getVisitStats(globalDb, thirtyDaysAgo)
+  const visitTotal = globalDb.prepare(`
+    SELECT COUNT(*) as pv, COUNT(DISTINCT visitor_id) as uv FROM access_logs
+  `).get()
 
   const providerCounts = users.reduce((acc, user) => {
     const key = user.provider || 'email'
@@ -668,12 +900,24 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
   }, {})
 
   const registrationTrend = []
+  const visitTrend = []
   for (let i = 13; i >= 0; i -= 1) {
     const day = new Date(Date.now() - i * 24 * 3600 * 1000)
+    const nextDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
     const key = dateKey(day)
     registrationTrend.push({
       date: key,
       count: users.filter(user => dateKey(user.created_at) === key).length
+    })
+    const visitDay = globalDb.prepare(`
+      SELECT COUNT(*) as pv, COUNT(DISTINCT visitor_id) as uv
+      FROM access_logs
+      WHERE created_at >= ? AND created_at < ?
+    `).get(new Date(day.getFullYear(), day.getMonth(), day.getDate()).toISOString(), nextDay.toISOString())
+    visitTrend.push({
+      date: key,
+      pv: visitDay.pv || 0,
+      uv: visitDay.uv || 0
     })
   }
 
@@ -706,7 +950,20 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
         new_30_days: users.filter(user => new Date(user.created_at) >= thirtyDaysAgo).length,
         active_refresh_tokens: refreshStats.active || 0,
         user_db_files: dbFiles.files.length,
-        user_db_total_size: formatBytes(dbFiles.totalBytes)
+        user_db_total_size: formatBytes(dbFiles.totalBytes),
+        pv_today: visitToday.pv || 0,
+        uv_today: visitToday.uv || 0,
+        pv_7_days: visit7Days.pv || 0,
+        uv_7_days: visit7Days.uv || 0,
+        pv_30_days: visit30Days.pv || 0,
+        uv_30_days: visit30Days.uv || 0
+      },
+      visits: {
+        total_pv: visitTotal.pv || 0,
+        total_uv: visitTotal.uv || 0,
+        today: { pv: visitToday.pv || 0, uv: visitToday.uv || 0 },
+        last_7_days: { pv: visit7Days.pv || 0, uv: visit7Days.uv || 0 },
+        last_30_days: { pv: visit30Days.pv || 0, uv: visit30Days.uv || 0 }
       },
       provider_counts: providerCounts,
       refresh_tokens: {
@@ -720,6 +977,7 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
         used: verifyCodeStats.used || 0
       },
       registration_trend: registrationTrend,
+      visit_trend: visitTrend,
       recent_users: enrichedUsers,
       storage: {
         files: dbFiles.files.length,
@@ -886,36 +1144,41 @@ app.put('/api/user/password', (req, res) => {
     return res.status(400).json({ success: false, message: `验证码错误，还剩 ${remaining} 次机会` })
   }
 
-  // 验证成功，更新密码
+  // 验证成功后，先完成用户库密钥迁移/rekey，再落全局密码与 salt。
+  // 这样可避免“登录密码已变更，但业务库仍用旧密钥或迁移失败”的半完成状态。
   const newHash = bcrypt.hashSync(new_password, 10)
-  req.globalDb.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
-    newHash, new Date().toISOString(), req.userId
-  )
-
-  // 标记验证码已用
-  req.globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
-
-  // 重新加密用户数据库：用新密码派生新 db_key，PRAGMA rekey
   const newSalt = generateSalt()
   const newDbKey = deriveKey(new_password, newSalt)
 
-  const userDb = req.userDb  // 当前用旧密钥打开的连接
   // 检测当前数据库是否已加密（有 db_key_salt 说明是加密库）
   const currentUser = req.globalDb.prepare('SELECT db_key_salt FROM users WHERE id = ?').get(req.userId)
 
   if (currentUser.db_key_salt) {
-    // 已加密的数据库 → PRAGMA rekey
-    userDb.pragma(`rekey="${newDbKey}"`)
+    // 已加密的数据库 → 需要 rekey
+    // SQLCipher 不支持在 WAL 模式下 rekey，因此通过 rekeyUserDb 处理：
+    // 关闭连接 → DELETE mode → rekey → WAL mode
+    const oldDbKey = req.userDbKey || null
+    if (!oldDbKey) {
+      return res.status(400).json({ success: false, message: '缺少数据库密钥，请重新登录后再试' })
+    }
+    rekeyUserDb(req.userId, oldDbKey, newDbKey)
   } else {
-    // 明文库 → 首次加密（PRAGMA key + SQLCipher 迁移）
-    // 由于明文库连接已打开，需要通过迁移方式处理
-    // 但这个场景较少（旧用户首次改密码），先标记 salt 让下次登录时自动迁移
+    // 旧明文用户库：立即迁移为加密库，成功后再写入 db_key_salt。
+    evictUserCache(req.userId)
+    const migratedDb = getUserDb(req.userId, newDbKey)
+    try { migratedDb.close() } catch {}
+    evictUserCache(req.userId)
   }
 
-  // 更新 db_key_salt（前端刷新后需要用新密码 + 新 salt 重新派生）
-  req.globalDb.prepare('UPDATE users SET db_key_salt = ? WHERE id = ?').run(newSalt, req.userId)
+  const savePasswordChange = req.globalDb.transaction(() => {
+    req.globalDb.prepare('UPDATE users SET password_hash = ?, db_key_salt = ?, db_key_recovery = ?, updated_at = ? WHERE id = ?').run(
+      newHash, newSalt, protectDbKey(newDbKey), new Date().toISOString(), req.userId
+    )
+    req.globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+  })
+  savePasswordChange()
 
-  // 清除该用户的 LRU 缓存（rekey 后旧缓存失效，下次请求需用新密钥重建连接）
+  // rekeyUserDb 内部已清除缓存，这里再调用一次确保干净
   evictUserCache(req.userId)
 
   res.json({

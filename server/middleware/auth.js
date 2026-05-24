@@ -115,7 +115,16 @@ export function authMiddleware(req, res, next) {
 
     // 从 X-DB-Key header 获取数据库密钥（前端 PBKDF2 派生或 OAuth db_key_server）
     const dbKey = req.headers['x-db-key'] || null
-    req.userDb = getUserDb(payload.sub, dbKey)
+    try {
+      req.userDb = getUserDb(payload.sub, dbKey)
+      req.userDbKey = req.userDb?._kanliteDbKey || null
+    } catch (dbErr) {
+      // 数据库已加密但密钥缺失/错误 → 401 让前端重新登录派生密钥
+      if (dbErr.message.includes('数据库已加密') || dbErr.message.includes('无法打开数据库') || dbErr.code === 'SQLITE_NOTADB') {
+        return res.status(401).json({ success: false, message: '数据库密钥失效，请重新登录', code: 'DB_KEY_MISSING' })
+      }
+      throw dbErr  // 其他错误继续抛出 → 500
+    }
     next()
   } catch (err) {
     // 区分 JWT 错误（401）和数据库/其他错误（500）

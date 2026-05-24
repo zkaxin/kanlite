@@ -1,10 +1,14 @@
 <template>
   <div class="auth-page">
     <div class="auth-card">
-      <div class="auth-logo">
+      <router-link to="/" class="auth-logo" title="返回首页">
         <img src="/kanlite-logo.png" alt="KanLite" class="logo-img" />
-        <!-- <h1>KanLite</h1> -->
         <p class="auth-subtitle">创建您的账户</p>
+      </router-link>
+
+      <div class="auth-switch" aria-label="登录注册切换">
+        <router-link to="/login" class="switch-option">登录</router-link>
+        <router-link to="/register" class="switch-option active">注册</router-link>
       </div>
 
       <!-- Step 1: 输入邮箱和密码 -->
@@ -66,6 +70,7 @@
             pattern="[0-9]"
             class="code-input"
             @input="onCodeInput(i-1)"
+            @paste="onCodePaste(i-1, $event)"
             @keydown.backspace="onCodeBackspace(i-1, $event)"
           />
         </div>
@@ -89,23 +94,7 @@
         </div>
       </form>
 
-      <!-- 分割线 -->
-      <div class="divider-row">
-        <span class="divider-line"></span>
-        <span class="divider-text">或</span>
-        <span class="divider-line"></span>
-      </div>
 
-      <!-- Google OAuth 登录 -->
-      <OAuthButton :disabled="loading" />
-
-      <div class="auth-footer">
-        已有账户？<router-link to="/login" class="auth-link">立即登录</router-link>
-      </div>
-
-      <div class="auth-footer" style="margin-top: 12px;">
-        <router-link to="/" class="auth-link">← 返回首页</router-link>
-      </div>
     </div>
   </div>
 </template>
@@ -172,11 +161,35 @@ async function handleSendCode() {
 function onCodeInput(index) {
   const val = codeDigits.value[index]
   // 只允许数字
-  codeDigits.value[index] = val.replace(/\D/g, '')
+  const digits = val.replace(/\D/g, '')
+  if (digits.length > 1) {
+    fillCodeDigits(digits, index)
+    return
+  }
+
+  codeDigits.value[index] = digits
   // 自动跳到下一个
   if (codeDigits.value[index] && index < 5) {
     codeRefs.value[index + 1]?.focus()
   }
+}
+
+function fillCodeDigits(text, startIndex = 0) {
+  const digits = String(text).replace(/\D/g, '').slice(0, 6 - startIndex)
+  if (!digits) return
+
+  digits.split('').forEach((digit, offset) => {
+    codeDigits.value[startIndex + offset] = digit
+  })
+
+  const nextIndex = Math.min(startIndex + digits.length, 5)
+  codeRefs.value[nextIndex]?.focus()
+}
+
+function onCodePaste(index, event) {
+  event.preventDefault()
+  const text = event.clipboardData?.getData('text') || ''
+  fillCodeDigits(text, index)
 }
 
 function onCodeBackspace(index, event) {
@@ -217,17 +230,25 @@ function hexToBytes(hex) {
   return bytes
 }
 
-/** 使用 Web Crypto API 派生 db_key（与服务端 PBKDF2 对称） */
+/** 派生新旧两版 db_key（逗号分隔），向后兼容老用户数据库 */
 async function deriveDbKey(password, salt) {
   const enc = new TextEncoder()
   const keyMaterial = await crypto.subtle.importKey(
     'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
   )
-  const bits = await crypto.subtle.deriveBits(
+  // v1.0.2+ 新密钥（hex 解码 salt）
+  const newBits = await crypto.subtle.deriveBits(
     { name: 'PBKDF2', salt: hexToBytes(salt), iterations: 10000, hash: 'SHA-256' },
     keyMaterial, 256
   )
-  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  const newKey = Array.from(new Uint8Array(newBits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  // 旧密钥（UTF-8 编码 salt，向后兼容老用户）
+  const oldBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
+    keyMaterial, 256
+  )
+  const oldKey = Array.from(new Uint8Array(oldBits)).map(b => b.toString(16).padStart(2, '0')).join('')
+  return `${newKey},${oldKey}`
 }
 </script>
 
@@ -250,8 +271,13 @@ async function deriveDbKey(password, salt) {
 }
 
 .auth-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  margin-bottom: 32px;
+  margin-bottom: 24px;
+  text-decoration: none;
+  color: inherit;
 }
 
 .logo-img {
@@ -259,19 +285,48 @@ async function deriveDbKey(password, salt) {
   margin-bottom: 8px;
 }
 
-.auth-logo h1 {
+.brand-name {
   font-size: 28px;
   font-weight: 700;
   background: linear-gradient(135deg, #6239F6, #297AF2);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  margin: 0;
+  line-height: 1.1;
 }
 
 .auth-subtitle {
   color: #888;
   font-size: 14px;
   margin-top: 4px;
+}
+
+.auth-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 24px;
+  background: #f3f4f8;
+  border-radius: 12px;
+}
+
+.switch-option {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  color: #667085;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+
+.switch-option.active {
+  color: #6239F6;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(98, 57, 246, 0.12);
 }
 
 .auth-form {

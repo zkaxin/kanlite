@@ -60,42 +60,61 @@ export function getGlobalDb() {
 /**
  * 根据 userId 获取用户库（带加密支持）
  * @param {string} userId  - 用户 ID
- * @param {string|null} dbKey - 64 字符 hex 密钥；null 表示不加密（兼容明文旧库）
+ * @param {string|null} dbKey - 64 字符 hex 密钥，支持逗号分隔的多密钥（向后兼容老用户）
+ *                              格式: "newKey,oldKey"，依次尝试直到成功
  */
 export function getUserDb(userId, dbKey = null) {
   const dbPath = path.join(USERS_DIR, `u_${userId}.db`)
-
-  // 缓存键包含 key 前缀，不同密钥不共用同一连接
-  const cacheKey = dbKey ? `${userId}:${dbKey.slice(0, 8)}` : `${userId}:plain`
-  const cached = lruGet(cacheKey)
-  if (cached) return cached
-
-  // 确保目录存在
   fs.mkdirSync(USERS_DIR, { recursive: true })
 
-  // 如果数据库文件已存在且是明文，且提供了 dbKey → 自动迁移
-  if (dbKey && fs.existsSync(dbPath) && !isDbEncrypted(dbPath)) {
+  // 支持逗号分隔的多密钥（向后兼容：前端同时派生新旧两种密钥）
+  const keys = dbKey ? dbKey.split(',') : [null]
+  const firstKey = keys[0]
+
+  // 明文自动迁移（仅在提供密钥且数据库是明文时，用第一个密钥迁移）
+  if (firstKey && fs.existsSync(dbPath) && !isDbEncrypted(dbPath)) {
     console.log(`[db-factory] 检测到明文数据库，自动迁移: u_${userId}.db`)
-    migrateToEncrypted(dbPath, dbKey)
+    migrateToEncrypted(dbPath, firstKey)
     console.log(`[db-factory] ✅ 迁移完成: u_${userId}.db`)
   }
 
-  const db = new Database(dbPath)
-  if (dbKey) {
-    db.pragma(`cipher='sqlcipher'`)
-    db.pragma(`key="${dbKey}"`)
-  } else if (fs.existsSync(dbPath) && isDbEncrypted(dbPath)) {
-    // 加密数据库但没有提供密钥 → 立即报错，避免后续 WAL pragma 崩溃
-    db.close()
-    throw new Error('数据库已加密，需要提供解密密钥（X-DB-Key header 缺失或为空）')
+  let lastError = null
+  for (const key of keys) {
+    const cacheKey = key ? `${userId}:${key.slice(0, 8)}` : `${userId}:plain`
+    const cached = lruGet(cacheKey)
+    if (cached) return cached
+
+    const db = new Database(dbPath)
+    try {
+      if (key) {
+        db.pragma(`cipher='sqlcipher'`)
+        db.pragma(`key="${key}"`)
+      } else if (fs.existsSync(dbPath) && isDbEncrypted(dbPath)) {
+        // 加密数据库但没有提供密钥 → 尝试下一个密钥
+        db.close()
+        if (keys.length > 1) continue
+        throw new Error('数据库已加密，需要提供解密密钥（X-DB-Key header 缺失或为空）')
+      }
+      db.pragma('journal_mode = WAL')  // 密钥正确时才能成功
+      db.pragma('foreign_keys = ON')
+      initUserSchema(db)
+      Object.defineProperty(db, '_kanliteDbKey', {
+        value: key,
+        enumerable: false,
+        configurable: true
+      })
+      lruSet(cacheKey, db)
+      return db
+    } catch (e) {
+      try { db.close() } catch {}
+      lastError = e
+      // 还有备用密钥 → 静默尝试下一个
+      if (key !== keys[keys.length - 1]) continue
+    }
   }
-  db.pragma('journal_mode = WAL')
-  db.pragma('foreign_keys = ON')
 
-  initUserSchema(db)
-
-  lruSet(cacheKey, db)
-  return db
+  if (lastError) throw lastError
+  throw new Error('无法打开数据库')
 }
 
 /**
@@ -123,16 +142,16 @@ function isDbEncrypted(dbPath) {
  * 迁移完成后旧文件保留为 .backup
  */
 function migrateToEncrypted(dbPath, dbKey) {
-  const backupPath = dbPath + '.backup'
+  const backupPath = getAvailableBackupPath(dbPath)
   const newPath = dbPath + '.new'
 
-  // 如果已有 .backup，说明之前迁移过，直接跳过
-  if (fs.existsSync(backupPath) && !fs.existsSync(dbPath + '.new')) {
-    return
+  if (fs.existsSync(newPath)) {
+    fs.rmSync(newPath, { force: true })
   }
 
   // 1. 明文打开旧数据库
   const oldDb = new Database(dbPath)
+  oldDb.pragma('wal_checkpoint(TRUNCATE)')
 
   // 2. 创建新加密数据库
   const newDb = new Database(newPath)
@@ -183,6 +202,20 @@ function migrateToEncrypted(dbPath, dbKey) {
   // 5. 替换文件
   fs.renameSync(dbPath, backupPath)
   fs.renameSync(newPath, dbPath)
+}
+
+function getAvailableBackupPath(dbPath) {
+  const basePath = dbPath + '.backup'
+  if (!fs.existsSync(basePath)) return basePath
+
+  const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)
+  let idx = 0
+  let candidate = `${basePath}.${stamp}`
+  while (fs.existsSync(candidate)) {
+    idx += 1
+    candidate = `${basePath}.${stamp}.${idx}`
+  }
+  return candidate
 }
 
 /** 根据文件路径获取库（仅用于 global.db，不加密） */
@@ -237,6 +270,49 @@ export function evictUserCache(userId) {
   }
 }
 
+/**
+ * 重新加密用户数据库（修改密码时使用）
+ * SQLCipher 不支持在 WAL 模式下 rekey，因此需要：
+ * 1. 关闭所有缓存连接
+ * 2. 用旧密钥打开数据库
+ * 3. 切换到 DELETE journal mode
+ * 4. 执行 PRAGMA rekey
+ * 5. 切回 WAL mode
+ * 6. 关闭连接
+ *
+ * @param {string} userId  - 用户 ID
+ * @param {string} oldKey  - 旧数据库密钥（64 字符 hex）
+ * @param {string} newKey  - 新数据库密钥（64 字符 hex）
+ */
+export function rekeyUserDb(userId, oldKey, newKey) {
+  const dbPath = path.join(USERS_DIR, `u_${userId}.db`)
+
+  // 1. 先清除所有缓存连接（确保文件没有被占用）
+  evictUserCache(userId)
+
+  // 2. 用旧密钥打开数据库
+  const db = new Database(dbPath)
+  try {
+    db.pragma(`cipher='sqlcipher'`)
+    db.pragma(`key="${oldKey}"`)
+
+    // 3. 切换到 DELETE mode（rekey 不支持 WAL）
+    db.pragma('journal_mode = DELETE')
+
+    // 4. 执行 rekey
+    db.pragma(`rekey="${newKey}"`)
+
+    // 5. 切回 WAL mode
+    db.pragma('journal_mode = WAL')
+
+    // 6. 关闭连接
+    db.close()
+  } catch (err) {
+    try { db.close() } catch {}
+    throw err
+  }
+}
+
 /** 全局库 Schema（认证相关，明文存储） */
 function initGlobalSchema(db) {
   db.exec(`
@@ -254,7 +330,8 @@ function initGlobalSchema(db) {
       created_at       TEXT NOT NULL,
       updated_at       TEXT,
       db_key_salt      TEXT,
-      db_key_server    TEXT
+      db_key_server    TEXT,
+      db_key_recovery  TEXT
     );
 
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -275,8 +352,20 @@ function initGlobalSchema(db) {
       created_at  TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS access_logs (
+      id          TEXT PRIMARY KEY,
+      visitor_id  TEXT NOT NULL,
+      path        TEXT NOT NULL,
+      referrer    TEXT,
+      user_agent  TEXT,
+      ip_hash     TEXT,
+      created_at  TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_email_verify_codes_email ON email_verify_codes(email);
     CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_access_logs_visitor_date ON access_logs(visitor_id, created_at);
   `)
 
   // 自动补齐新字段（旧 global.db 升级兼容）
@@ -286,6 +375,9 @@ function initGlobalSchema(db) {
   }
   if (!cols.includes('db_key_server')) {
     db.exec(`ALTER TABLE users ADD COLUMN db_key_server TEXT`)
+  }
+  if (!cols.includes('db_key_recovery')) {
+    db.exec(`ALTER TABLE users ADD COLUMN db_key_recovery TEXT`)
   }
 }
 
@@ -389,44 +481,12 @@ function initUserSchema(db) {
 }
 
 /**
- * 为新用户初始化用户库并创建默认项目
+ * 为新用户初始化用户库。
+ * 新账号不自动创建项目，由用户进入看板后手动创建第一个项目。
  * @param {string} userId
  * @param {string|null} dbKey - 加密密钥（新用户直接用加密库创建）
  */
 export function initNewUserDb(userId, dbKey = null) {
   const userDb = getUserDb(userId, dbKey)
-
-  const count = userDb.prepare('SELECT COUNT(*) as cnt FROM projects').get().cnt
-  if (count === 0) {
-    const now = new Date().toISOString()
-    const defaultColumns = [
-      { id: 'col_review', label: '需求池', color: '#8B5CF6', sort_order: 0 },
-      { id: 'col_todo',   label: '待办',   color: '#297AF2', sort_order: 1 },
-      { id: 'col_doing',  label: '进行中', color: '#297AF2', sort_order: 2 },
-      { id: 'col_verify', label: '待审核', color: '#8b5cf6', sort_order: 3 },
-      { id: 'col_done',   label: '已完成', color: '#10B981', sort_order: 4 }
-    ]
-
-    const genId = () => {
-      const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-      let id = ''
-      for (let i = 0; i < 6; i++) id += CHARS[Math.floor(Math.random() * CHARS.length)]
-      return id
-    }
-
-    const projectId = genId()
-    const sprintId = genId()
-
-    userDb.prepare(`
-      INSERT INTO projects (id, name, sort_order, columns, next_column_num, creator_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(projectId, '我的第一个项目', 0, JSON.stringify(defaultColumns), 1, userId, now)
-
-    userDb.prepare(`
-      INSERT INTO sprints (id, project_id, name, end_date, goal, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(sprintId, projectId, 'Sprint-260429', now.split('T')[0], '', now)
-  }
-
   return userDb
 }

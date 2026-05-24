@@ -11,6 +11,7 @@ import ChangelogView from '../views/ChangelogView.vue'
 import AdminDashboardView from '../views/AdminDashboardView.vue'
 import AboutView from '../views/AboutView.vue'
 import { getLastKanbanProjectId } from '../utils/lastKanbanProject.js'
+import { trackPageView } from '../utils/analytics.js'
 
 const routes = [
   {
@@ -111,6 +112,10 @@ router.beforeEach(async (to, from, next) => {
   }
 
   next()
+})
+
+router.afterEach((to) => {
+  trackPageView(to.fullPath)
 })
 
 export default router

@@ -35,6 +35,21 @@
             <p>今日 +{{ dashboard.summary.new_today }} · 7 日 +{{ dashboard.summary.new_7_days }} · 30 日 +{{ dashboard.summary.new_30_days }}</p>
           </article>
           <article class="metric-card">
+            <span>今日访问</span>
+            <strong>{{ visitSummary.today.pv }} / {{ visitSummary.today.uv }}</strong>
+            <p>PV / UV</p>
+          </article>
+          <article class="metric-card">
+            <span>近 7 日访问</span>
+            <strong>{{ visitSummary.last_7_days.pv }} / {{ visitSummary.last_7_days.uv }}</strong>
+            <p>PV / UV</p>
+          </article>
+          <article class="metric-card">
+            <span>近 30 日访问</span>
+            <strong>{{ visitSummary.last_30_days.pv }} / {{ visitSummary.last_30_days.uv }}</strong>
+            <p>PV / UV</p>
+          </article>
+          <article class="metric-card">
             <span>登录方式</span>
             <strong>{{ dashboard.summary.email_users }} / {{ dashboard.summary.google_users }}</strong>
             <p>邮箱用户 / Google 用户</p>
@@ -52,6 +67,25 @@
         </section>
 
         <section class="dashboard-grid">
+          <article class="panel trend-panel">
+            <header>
+              <div>
+                <span>近 14 天</span>
+                <h2>访问趋势</h2>
+              </div>
+              <p>PV / UV</p>
+            </header>
+            <div class="trend-chart">
+              <div v-for="day in visitTrend" :key="day.date" class="trend-bar">
+                <div class="bar-track visit">
+                  <span :style="{ height: visitHeight(day.pv) }"></span>
+                </div>
+                <small>{{ shortDate(day.date) }}</small>
+                <strong>{{ day.pv }}/{{ day.uv }}</strong>
+              </div>
+            </div>
+          </article>
+
           <article class="panel trend-panel">
             <header>
               <div>
@@ -150,6 +184,25 @@ const maxTrendCount = computed(() => {
   return Math.max(1, ...values)
 })
 
+const maxVisitPv = computed(() => {
+  const values = visitTrend.value.map(day => day.pv) || [0]
+  return Math.max(1, ...values)
+})
+
+const emptyVisits = {
+  today: { pv: 0, uv: 0 },
+  last_7_days: { pv: 0, uv: 0 },
+  last_30_days: { pv: 0, uv: 0 }
+}
+
+const visitSummary = computed(() => ({
+  today: dashboard.value?.visits?.today || emptyVisits.today,
+  last_7_days: dashboard.value?.visits?.last_7_days || emptyVisits.last_7_days,
+  last_30_days: dashboard.value?.visits?.last_30_days || emptyVisits.last_30_days
+}))
+
+const visitTrend = computed(() => dashboard.value?.visit_trend || [])
+
 const verifiedRate = computed(() => {
   const total = dashboard.value?.summary.total_users || 0
   if (!total) return 0
@@ -172,6 +225,10 @@ const loadDashboard = async () => {
 
 const trendHeight = (count) => {
   return `${Math.max(8, Math.round((count / maxTrendCount.value) * 100))}%`
+}
+
+const visitHeight = (count) => {
+  return `${Math.max(8, Math.round((count / maxVisitPv.value) * 100))}%`
 }
 
 const providerWidth = (provider) => {
@@ -359,6 +416,10 @@ onMounted(loadDashboard)
   width: 100%;
   border-radius: 8px 8px 0 0;
   background: var(--accent-gradient);
+}
+
+.bar-track.visit span {
+  background: linear-gradient(180deg, #10B981 0%, #297AF2 100%);
 }
 
 .trend-bar small,

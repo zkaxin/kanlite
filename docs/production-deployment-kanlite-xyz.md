@@ -67,7 +67,6 @@ server/.env
 
 ```env
 NODE_ENV=production
-FRONTEND_URL=https://kanlite.xyz
 JWT_SECRET=请替换为至少32字节以上的强随机字符串
 BREVO_API_KEY=你的 Brevo API Key
 MAIL_FROM=KanLite <noreply@kanlite.xyz>
@@ -90,8 +89,7 @@ JWT_REFRESH_EXPIRES=30d
 
 | 配置项 | 是否必填 | 说明 |
 | --- | --- | --- |
-| `NODE_ENV` | 是 | 生产环境必须为 `production`，邮件验证码才会走真实邮件发送。 |
-| `FRONTEND_URL` | 是 | OAuth 登录成功后的前端回跳地址，生产环境配置为 `https://kanlite.xyz`。 |
+| `NODE_ENV` | 是 | 环境开关。`development` 使用本地地址，`production` 使用 `https://kanlite.xyz`，并启用真实邮件发送。 |
 | `JWT_SECRET` | 是 | JWT 签名密钥，必须使用强随机值，不要使用代码里的开发默认值。 |
 | `BREVO_API_KEY` | 是 | Brevo 邮件服务密钥，用于注册、重置密码验证码。兼容 `BREVOAPIKEY` / `brevoapikey` 写法。 |
 | `MAIL_FROM` | 是 | 邮件发件人，例如 `KanLite <noreply@kanlite.xyz>`。 |
@@ -111,22 +109,35 @@ JWT_REFRESH_EXPIRES=30d
 ### Authorized JavaScript origins
 
 ```text
+http://localhost:5173
 https://kanlite.xyz
 ```
 
 ### Authorized redirect URIs
 
 ```text
+http://localhost:3001/auth/google/callback
 https://kanlite.xyz/auth/google/callback
 ```
 
-当前后端 Google OAuth 策略使用相对回调路径：
+开发环境与生产环境需要明确分离：
 
-```js
-callbackURL: '/auth/google/callback'
+```env
+# 开发环境 server/.env
+NODE_ENV=development
+
+# 生产环境
+NODE_ENV=production
 ```
 
-因此生产环境需要通过 Nginx 或平台路由把 `/auth/google/callback` 转发到后端。
+后端根据 `NODE_ENV` 自动选择 Google OAuth 地址：
+
+```text
+development -> http://localhost:3001/auth/google/callback
+production  -> https://kanlite.xyz/auth/google/callback
+```
+
+Google Cloud Console 中的 Authorized redirect URIs 必须包含以上对应地址，并逐字一致。
 
 ## 6. 数据目录与备份
 

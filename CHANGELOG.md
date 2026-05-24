@@ -7,6 +7,31 @@
 
 ---
 
+## [1.1.0] - 2026-05-24
+
+### 新增
+
+- **忘记密码**：登录页新增「忘记密码？」入口，支持通过邮箱验证码重置密码；完整流程：发送验证码 → 验证码确认 → 新密码设置，服务端同步执行数据库密钥轮换（`rekeyUserDb`）
+- **登录/注册切换标签**：登录页和注册页顶部新增「登录 / 注册」切换标签（胶囊形），Logo 改为可点击链接返回首页
+- **注册验证码粘贴支持**：注册流程 Step 2 验证码输入框支持粘贴，自动填充 6 位数字
+- **db_key_recovery 恢复密钥**：注册时服务端同步写入 `db_key_recovery`（加密存储当前 db_key），用于忘记密码场景下的数据库密钥恢复
+- **旧用户恢复密钥补齐**：旧用户首次登录时若无 `db_key_recovery`，自动通过密码派生密钥并写入，完成历史账号数据补齐
+- **PV/UV 访问统计**：后端新增 `access_logs` 表 + `POST /api/analytics/pageview` 接口，前端路由跳转后自动上报匿名访问记录（SHA-256 IP 哈希，零知悉）
+- **管理后台访问趋势**：AdminDashboard 新增近 14 天 PV/UV 柱状趋势图，及今日/近 7 日/近 30 日访问汇总指标卡
+
+### 修复
+
+- **db-factory.js 多密钥降级**：`getUserDb()` 支持逗号分隔的多密钥格式（`newKey,oldKey`），依次尝试，实现旧用户 PBKDF2 兼容密钥自动降级（解决 v1.0.2 前注册用户升级后无法解密的问题）
+- **migrateToEncrypted backup 路径冲突**：新增 `getAvailableBackupPath()` 函数，`.backup` 已存在时自动追加数字后缀（`.backup.1` / `.backup.2`），避免因备份文件残留导致迁移跳过
+- **生产环境 OAuth/URL 硬编码**：`FRONTEND_URL` 和 `OAUTH_CALLBACK_BASE_URL` 不再依赖环境变量，`IS_PRODUCTION` 判断后分别硬编码为 `https://kanlite.xyz` 和正确 callback 路径
+
+### 变更
+
+- **密码提示文案优化**：注册、设置页「新密码」输入框下方新增 `form-hint`（至少 8 位，需同时包含大小写字母和数字）
+- **SettingsView 兼容旧密钥**：`deriveDbKey()` 同时派生新密钥（hex 编码 salt）和旧密钥（UTF-8 编码 salt），以逗号拼接传入 `X-DB-Key`，实现无缝向后兼容
+
+---
+
 ## [1.0.2] - 2026-05-24
 
 ### 修复
@@ -18,6 +43,10 @@
 - **email.js 邮件 purpose 参数**：`send-reset-code` 端点调用 `sendVerificationEmail` 时补充 `{ purpose: 'reset' }` 参数
 - **index.js normalizeEmail**：注册/登录/验证码校验时统一 `normalizeEmail()`，避免邮箱大小写不一致导致的问题
 - **index.js Google OAuth callback URL**：支持环境变量 `OAUTH_CALLBACK_BASE_URL` 动态配置回调地址，避免生产环境 callback URL 不匹配
+
+### 变更
+
+- **新账号初始化为空看板**：`initNewUserDb()` 仅初始化用户库 Schema，不再自动创建“我的第一个项目”和默认 Sprint；注册或 OAuth 新用户进入看板后由用户手动创建第一个项目。
 
 ---
 

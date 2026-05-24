@@ -228,6 +228,24 @@ export const useAuthStore = defineStore('auth', {
     },
 
     /**
+     * 忘记密码 — 发送验证码
+     */
+    async sendForgotPasswordCode(email) {
+      return authHttp.post('/auth/forgot-password', { email })
+    },
+
+    /**
+     * 忘记密码 — 通过验证码重置密码
+     */
+    async resetPassword(email, code, newPassword) {
+      return authHttp.post('/auth/reset-password', {
+        email,
+        code,
+        new_password: newPassword
+      })
+    },
+
+    /**
      * 更新本地用户信息（设置页修改后即时同步）
      */
     updateUser(partial) {
