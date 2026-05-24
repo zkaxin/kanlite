@@ -149,6 +149,7 @@
                 class="form-input"
                 autocomplete="new-password"
               />
+              <p v-if="passwordMismatch" class="form-error-hint">再次输入的密码不一致</p>
             </div>
 
             <button
@@ -352,6 +353,10 @@ const pwdValid = computed(() => {
   return pwd.code && pwd.code.length === 6 && /^\d+$/.test(pwd.code) &&
          pwd.new_password && /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(pwd.new_password) &&
          pwd.confirm_password && pwd.new_password === pwd.confirm_password
+})
+
+const passwordMismatch = computed(() => {
+  return !!pwd.confirm_password && pwd.new_password !== pwd.confirm_password
 })
 
 const avatarLetter = computed(() => {
@@ -851,6 +856,13 @@ onMounted(() => {
   font-size: 12px;
   color: var(--text-muted);
   margin-top: 4px;
+}
+
+.form-error-hint {
+  margin: 4px 0 0;
+  color: #ef4444;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 /* 只读信息行 */

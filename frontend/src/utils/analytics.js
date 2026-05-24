@@ -21,6 +21,9 @@ function getVisitorId() {
 }
 
 export function trackPageView(path) {
+  const token = (() => {
+    try { return sessionStorage.getItem('kanlite_token') } catch { return null }
+  })()
   const payload = {
     visitor_id: getVisitorId(),
     path,
@@ -30,7 +33,10 @@ export function trackPageView(path) {
   try {
     fetch('/api/analytics/pageview', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify(payload),
       keepalive: true,
       credentials: 'include'

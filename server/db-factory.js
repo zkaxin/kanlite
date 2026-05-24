@@ -355,6 +355,7 @@ function initGlobalSchema(db) {
     CREATE TABLE IF NOT EXISTS access_logs (
       id          TEXT PRIMARY KEY,
       visitor_id  TEXT NOT NULL,
+      user_id     TEXT,
       path        TEXT NOT NULL,
       referrer    TEXT,
       user_agent  TEXT,
@@ -379,6 +380,12 @@ function initGlobalSchema(db) {
   if (!cols.includes('db_key_recovery')) {
     db.exec(`ALTER TABLE users ADD COLUMN db_key_recovery TEXT`)
   }
+
+  const accessLogCols = db.prepare(`PRAGMA table_info(access_logs)`).all().map(c => c.name)
+  if (!accessLogCols.includes('user_id')) {
+    db.exec(`ALTER TABLE access_logs ADD COLUMN user_id TEXT`)
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_access_logs_user_date ON access_logs(user_id, created_at)`)
 }
 
 /** 用户库 Schema（业务数据，加密存储） */

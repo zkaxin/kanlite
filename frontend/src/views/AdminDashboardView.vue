@@ -40,6 +40,11 @@
             <p>PV / UV</p>
           </article>
           <article class="metric-card">
+            <span>日活用户数</span>
+            <strong>{{ visitSummary.today.dau }}</strong>
+            <p>今日访问过站点的登录用户</p>
+          </article>
+          <article class="metric-card">
             <span>近 7 日访问</span>
             <strong>{{ visitSummary.last_7_days.pv }} / {{ visitSummary.last_7_days.uv }}</strong>
             <p>PV / UV</p>
@@ -60,9 +65,9 @@
             <p>已验证 {{ dashboard.summary.verified_users }} · 未验证 {{ dashboard.summary.unverified_users }}</p>
           </article>
           <article class="metric-card">
-            <span>用户库概况</span>
-            <strong>{{ dashboard.summary.user_db_files }}</strong>
-            <p>总计 {{ dashboard.summary.user_db_total_size }} · 平均 {{ dashboard.storage.average_label }}</p>
+            <span>用户库总大小</span>
+            <strong>{{ dashboard.summary.user_db_total_size }}</strong>
+            <p>用户库 {{ dashboard.summary.user_db_files }} 个 · 平均 {{ dashboard.storage.average_label }}</p>
           </article>
         </section>
 
@@ -100,35 +105,6 @@
                 </div>
                 <small>{{ shortDate(day.date) }}</small>
                 <strong>{{ day.count }}</strong>
-              </div>
-            </div>
-          </article>
-
-          <article class="panel">
-            <header>
-              <div>
-                <span>账号结构</span>
-                <h2>登录方式与会话</h2>
-              </div>
-            </header>
-            <div class="stack-row">
-              <span class="email" :style="{ width: providerWidth('email') }"></span>
-              <span class="google" :style="{ width: providerWidth('google') }"></span>
-            </div>
-            <div class="legend">
-              <span><i class="dot email"></i> 邮箱 {{ dashboard.summary.email_users }}</span>
-              <span><i class="dot google"></i> Google {{ dashboard.summary.google_users }}</span>
-            </div>
-            <div class="mini-stats">
-              <div>
-                <span>Refresh Token</span>
-                <strong>{{ dashboard.refresh_tokens.active }}</strong>
-                <small>有效 / 总 {{ dashboard.refresh_tokens.total }}</small>
-              </div>
-              <div>
-                <span>验证码</span>
-                <strong>{{ dashboard.verify_codes.active }}</strong>
-                <small>有效 / 总 {{ dashboard.verify_codes.total }}</small>
               </div>
             </div>
           </article>
@@ -190,9 +166,9 @@ const maxVisitPv = computed(() => {
 })
 
 const emptyVisits = {
-  today: { pv: 0, uv: 0 },
-  last_7_days: { pv: 0, uv: 0 },
-  last_30_days: { pv: 0, uv: 0 }
+  today: { pv: 0, uv: 0, dau: 0 },
+  last_7_days: { pv: 0, uv: 0, dau: 0 },
+  last_30_days: { pv: 0, uv: 0, dau: 0 }
 }
 
 const visitSummary = computed(() => ({
@@ -229,15 +205,6 @@ const trendHeight = (count) => {
 
 const visitHeight = (count) => {
   return `${Math.max(8, Math.round((count / maxVisitPv.value) * 100))}%`
-}
-
-const providerWidth = (provider) => {
-  const total = dashboard.value?.summary.total_users || 0
-  if (!total) return '0%'
-  const count = provider === 'google'
-    ? dashboard.value.summary.google_users
-    : dashboard.value.summary.email_users
-  return `${Math.max(count ? 8 : 0, Math.round((count / total) * 100))}%`
 }
 
 const providerLabel = (provider) => {

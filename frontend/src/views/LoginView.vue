@@ -46,7 +46,7 @@
 
       <form v-else @submit.prevent="handleResetPassword" class="auth-form">
         <div class="forgot-header">
-          <h2>找回密码</h2>
+          <h2>忘了密码？请重置！</h2>
           <button type="button" class="back-login-btn" @click="switchToLogin">返回登录</button>
         </div>
 

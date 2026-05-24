@@ -8,6 +8,7 @@ import dotenv from 'dotenv'
 import cookieParser from 'cookie-parser'
 import bcrypt from 'bcryptjs'
 import passport from 'passport'
+import jwt from 'jsonwebtoken'
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 
 // 加载环境变量
@@ -105,6 +106,18 @@ function hashForAnalytics(value = '') {
     .slice(0, 32)
 }
 
+function getAnalyticsUserId(req) {
+  const header = req.headers.authorization
+  if (!header?.startsWith('Bearer ')) return null
+  try {
+    const secret = process.env.JWT_SECRET || 'kanlite-dev-secret-change-in-production-2026'
+    const payload = jwt.verify(header.slice(7), secret)
+    return payload?.sub || null
+  } catch {
+    return null
+  }
+}
+
 console.log(`🚀 KanLite 后端服务 (一人一库) 运行在 http://localhost:${PORT}`)
 
 // ==================== 中间件 ====================
@@ -127,11 +140,12 @@ app.post('/api/analytics/pageview', createRateLimitMiddleware(globalLimiter), (r
     }
 
     getGlobalDb().prepare(`
-      INSERT INTO access_logs (id, visitor_id, path, referrer, user_agent, ip_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO access_logs (id, visitor_id, user_id, path, referrer, user_agent, ip_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       genId(12),
       visitorId,
+      getAnalyticsUserId(req),
       path,
       referrer || null,
       userAgent || null,
@@ -849,7 +863,8 @@ function getVisitStats(globalDb, startDate) {
   return globalDb.prepare(`
     SELECT
       COUNT(*) as pv,
-      COUNT(DISTINCT visitor_id) as uv
+      COUNT(DISTINCT visitor_id) as uv,
+      COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) as dau
     FROM access_logs
     WHERE created_at >= ?
   `).get(startDate.toISOString())
@@ -890,7 +905,11 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
   const visit7Days = getVisitStats(globalDb, sevenDaysAgo)
   const visit30Days = getVisitStats(globalDb, thirtyDaysAgo)
   const visitTotal = globalDb.prepare(`
-    SELECT COUNT(*) as pv, COUNT(DISTINCT visitor_id) as uv FROM access_logs
+    SELECT
+      COUNT(*) as pv,
+      COUNT(DISTINCT visitor_id) as uv,
+      COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) as dau
+    FROM access_logs
   `).get()
 
   const providerCounts = users.reduce((acc, user) => {
@@ -910,14 +929,18 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
       count: users.filter(user => dateKey(user.created_at) === key).length
     })
     const visitDay = globalDb.prepare(`
-      SELECT COUNT(*) as pv, COUNT(DISTINCT visitor_id) as uv
+      SELECT
+        COUNT(*) as pv,
+        COUNT(DISTINCT visitor_id) as uv,
+        COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) as dau
       FROM access_logs
       WHERE created_at >= ? AND created_at < ?
     `).get(new Date(day.getFullYear(), day.getMonth(), day.getDate()).toISOString(), nextDay.toISOString())
     visitTrend.push({
       date: key,
       pv: visitDay.pv || 0,
-      uv: visitDay.uv || 0
+      uv: visitDay.uv || 0,
+      dau: visitDay.dau || 0
     })
   }
 
@@ -953,17 +976,21 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
         user_db_total_size: formatBytes(dbFiles.totalBytes),
         pv_today: visitToday.pv || 0,
         uv_today: visitToday.uv || 0,
+        dau_today: visitToday.dau || 0,
         pv_7_days: visit7Days.pv || 0,
         uv_7_days: visit7Days.uv || 0,
+        dau_7_days: visit7Days.dau || 0,
         pv_30_days: visit30Days.pv || 0,
-        uv_30_days: visit30Days.uv || 0
+        uv_30_days: visit30Days.uv || 0,
+        dau_30_days: visit30Days.dau || 0
       },
       visits: {
         total_pv: visitTotal.pv || 0,
         total_uv: visitTotal.uv || 0,
-        today: { pv: visitToday.pv || 0, uv: visitToday.uv || 0 },
-        last_7_days: { pv: visit7Days.pv || 0, uv: visit7Days.uv || 0 },
-        last_30_days: { pv: visit30Days.pv || 0, uv: visit30Days.uv || 0 }
+        total_dau: visitTotal.dau || 0,
+        today: { pv: visitToday.pv || 0, uv: visitToday.uv || 0, dau: visitToday.dau || 0 },
+        last_7_days: { pv: visit7Days.pv || 0, uv: visit7Days.uv || 0, dau: visit7Days.dau || 0 },
+        last_30_days: { pv: visit30Days.pv || 0, uv: visit30Days.uv || 0, dau: visit30Days.dau || 0 }
       },
       provider_counts: providerCounts,
       refresh_tokens: {
