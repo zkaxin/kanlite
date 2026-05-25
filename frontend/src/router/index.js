@@ -114,8 +114,12 @@ router.beforeEach(async (to, from, next) => {
   next()
 })
 
-router.afterEach((to) => {
+router.afterEach((to, from) => {
   trackPageView(to.fullPath)
+  if (from.name && to.fullPath !== from.fullPath) {
+    window._hmt = window._hmt || []
+    window._hmt.push(['_trackPageview', to.fullPath])
+  }
 })
 
 export default router

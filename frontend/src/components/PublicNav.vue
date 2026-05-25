@@ -260,6 +260,10 @@ const goKnowledgeArticle = (slug) => {
     padding: 0 16px;
   }
 
+  .logo-text {
+    display: none;
+  }
+
   .nav-left {
     gap: 18px;
   }

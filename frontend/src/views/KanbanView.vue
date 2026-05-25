@@ -22,8 +22,19 @@
         <i :class="sidebarCollapsed ? 'bi bi-chevron-right' : 'bi bi-chevron-left'"></i>
       </button>
 
+      <!-- 项目加载中 -->
+      <div v-if="projectsLoading" class="board-loading">
+        <div class="board-loading-inner">
+          <div class="loading-mark">K</div>
+          <div class="loading-copy">
+            <strong>正在加载看板</strong>
+            <span>同步项目、Sprint 和任务信息...</span>
+          </div>
+        </div>
+      </div>
+
       <!-- 无项目时的空状态 -->
-      <div v-if="!currentProject" class="empty-state">
+      <div v-else-if="!currentProject" class="empty-state">
         <div class="empty-state-inner">
           <div class="empty-logo-text">K</div>
           <h2>欢迎使用 KanLite</h2>
@@ -113,6 +124,7 @@ const router = useRouter()
 const projects = ref([])
 const tasks = ref([])
 const currentProjectId = ref(null)
+const projectsLoading = ref(true)
 const toast = ref(null)
 const sidebarCollapsed = ref(false)
 let sidebarHoverTimer = null
@@ -213,6 +225,7 @@ onMounted(async () => {
 
 // ==================== 项目操作 ====================
 const loadProjects = async () => {
+  projectsLoading.value = true
   try {
     const { data } = await projectApi.getAll()
     projects.value = data.data
@@ -228,6 +241,8 @@ const loadProjects = async () => {
     }
   } catch (e) {
     toast.value?.show('加载项目失败，请确认后端服务已启动', 'error')
+  } finally {
+    projectsLoading.value = false
   }
 }
 
@@ -655,5 +670,49 @@ const handleExport = async () => {
   background: var(--accent-gradient-hover);
   transform: translateY(-2px);
   box-shadow: 0 8px 24px rgba(98, 57, 246, 0.35);
+}
+
+.board-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.board-loading-inner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.loading-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--accent-gradient);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: 700;
+  box-shadow: var(--shadow-accent);
+}
+
+.loading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loading-copy strong {
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.loading-copy span {
+  font-size: 13px;
 }
 </style>
