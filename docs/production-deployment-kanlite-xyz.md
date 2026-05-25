@@ -6,7 +6,15 @@
 https://kanlite.xyz
 ```
 
-## 1. 部署架构
+## 1. 部署操作第一原则
+
+**只有在用户明确提出“部署到生产环境”后，才允许将本地代码、构建产物、配置或数据同步到生产服务器。**
+
+- 本地开发、修复、构建、测试、提交 Git 版本均不等于生产部署授权。
+- 用户未明确提出部署时，不得上传文件到生产服务器，不得替换线上目录，不得重启或切换生产服务。
+- 即使改动已经在本地验证通过，也必须等待用户明确提出部署后，才能执行生产发布步骤。
+
+## 2. 部署架构
 
 KanLite 当前采用前后端分离部署：
 
@@ -20,7 +28,7 @@ KanLite 当前采用前后端分离部署：
 
 不建议生产环境直接暴露 `3001` 端口。
 
-## 2. 构建与启动
+## 3. 构建与启动
 
 ### 安装依赖
 
@@ -53,7 +61,7 @@ npm start
 http://127.0.0.1:3001
 ```
 
-## 3. 生产环境变量
+## 4. 生产环境变量
 
 生产环境变量由后端读取。开发环境可放在：
 
@@ -85,7 +93,7 @@ JWT_ACCESS_EXPIRES=1h
 JWT_REFRESH_EXPIRES=30d
 ```
 
-## 4. 配置项说明
+## 5. 配置项说明
 
 | 配置项 | 是否必填 | 说明 |
 | --- | --- | --- |
@@ -102,7 +110,7 @@ JWT_REFRESH_EXPIRES=30d
 | `JWT_ACCESS_EXPIRES` | 可选 | Access Token 有效期，默认 `1h`。 |
 | `JWT_REFRESH_EXPIRES` | 可选 | Refresh Token 有效期，默认 `30d`。 |
 
-## 5. Google OAuth 配置
+## 6. Google OAuth 配置
 
 在 Google Cloud Console 的 OAuth Client 中配置：
 
@@ -139,7 +147,7 @@ production  -> https://kanlite.xyz/auth/google/callback
 
 Google Cloud Console 中的 Authorized redirect URIs 必须包含以上对应地址，并逐字一致。
 
-## 6. 数据目录与备份
+## 7. 数据目录与备份
 
 KanLite 数据库使用一人一库：
 
@@ -161,7 +169,7 @@ DATA_DIR=/var/lib/kanlite/data
 - 定期备份整个 `DATA_DIR`
 - 备份时包含 `global.db`、`global.db-wal`、`global.db-shm`、`users/` 目录下所有文件
 
-## 7. Nginx 参考配置
+## 8. Nginx 参考配置
 
 以下为单域名部署参考：
 
@@ -208,7 +216,7 @@ server {
 
 如果使用宝塔、1Panel、PM2 面板、Render、Railway、Fly.io 等平台，配置思路相同：前端静态文件托管，`/api` 与 `/auth` 反代到 Node 后端。
 
-## 8. PM2 参考启动
+## 9. PM2 参考启动
 
 ```bash
 cd /var/www/kanlite/server
@@ -228,7 +236,7 @@ pm2 logs kanlite-server
 pm2 restart kanlite-server
 ```
 
-## 9. 上线前检查清单
+## 10. 上线前检查清单
 
 ### 代码与构建
 
@@ -273,7 +281,7 @@ npm audit --audit-level=high
 - 博客、知识库、版本更新、关于页面可访问
 - 反馈链接可打开
 
-## 10. 重要注意事项
+## 11. 重要注意事项
 
 - 不要提交 `server/.env`、真实 API Key、Google Secret、JWT Secret。
 - 不要把生产数据库放在会被部署覆盖的代码目录里。

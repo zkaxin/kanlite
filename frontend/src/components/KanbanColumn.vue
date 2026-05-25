@@ -236,8 +236,9 @@ onMounted(() => {
     swapThreshold: 0.15,
     invertedSwapThreshold: 0.8,
     direction: 'vertical',
-    filter: '.task-card-actions, .add-card-btn, .add-card-area, .col-menu-btn, .col-title-input, .inline-add-card',
-    preventOnFilter: true,
+    filter: 'input, textarea, button, .task-card-actions, .add-card-btn, .add-card-area, .col-menu-btn, .col-title-input, .inline-add-card',
+    // Filter form controls out of dragging without preventing their native focus/input events.
+    preventOnFilter: false,
     delay: 0,
     delayOnTouchOnly: true,
     touchStartThreshold: 3,

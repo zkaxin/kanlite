@@ -52,6 +52,18 @@
         <i class="bi bi-download"></i>
         <span v-if="!collapsed">导出备份</span>
       </button>
+
+      <!-- 优化与反馈 -->
+      <a
+        class="btn-export sidebar-feedback"
+        href="https://wj.qq.com/s2/25197445/10e4/"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="collapsed ? '优化与反馈' : ''"
+      >
+        <i class="bi bi-chat-square-text"></i>
+        <span v-if="!collapsed">优化与反馈</span>
+      </a>
     </div>
   </div>
 </template>
@@ -406,6 +418,7 @@ onBeforeUnmount(() => {
   gap: 7px;
   transition: var(--transition);
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .btn-export:hover {

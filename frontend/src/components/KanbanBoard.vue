@@ -432,8 +432,9 @@ const initColumnSortable = () => {
     animation: 180,
     ghostClass: 'column-sortable-ghost',
     dragClass: 'column-sortable-drag',
-    filter: '.add-column-trigger',
-    preventOnFilter: true,
+    filter: 'input, textarea, button, .inline-add-card, .add-card-area, .task-card-actions, .col-menu-btn, .col-title-input, .add-column-trigger',
+    // Nested column controls remain interactive while column dragging stays available elsewhere.
+    preventOnFilter: false,
     delay: 0,
     delayOnTouchOnly: true,
     onEnd(evt) {
