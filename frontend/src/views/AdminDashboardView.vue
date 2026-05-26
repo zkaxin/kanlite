@@ -78,10 +78,17 @@
                 <span>近 14 天</span>
                 <h2>访问趋势</h2>
               </div>
-              <p>PV / UV</p>
+              <p>PV / UV · UTC+8</p>
             </header>
             <div class="trend-chart">
-              <div v-for="day in visitTrend" :key="day.date" class="trend-bar">
+              <div
+                v-for="day in visitTrend"
+                :key="day.date"
+                class="trend-bar"
+                tabindex="0"
+                :aria-label="`${day.date}，访问量 ${day.pv}，访客数 ${day.uv}，日活用户 ${day.dau}`"
+              >
+                <div class="trend-tooltip">PV {{ day.pv }} · UV {{ day.uv }} · 日活 {{ day.dau }}</div>
                 <div class="bar-track visit">
                   <span :style="{ height: visitHeight(day.pv) }"></span>
                 </div>
@@ -97,9 +104,17 @@
                 <span>近 14 天</span>
                 <h2>注册趋势</h2>
               </div>
+              <p>UTC+8</p>
             </header>
             <div class="trend-chart">
-              <div v-for="day in dashboard.registration_trend" :key="day.date" class="trend-bar">
+              <div
+                v-for="day in dashboard.registration_trend"
+                :key="day.date"
+                class="trend-bar"
+                tabindex="0"
+                :aria-label="`${day.date}，新增注册 ${day.count} 人`"
+              >
+                <div class="trend-tooltip">新增注册 {{ day.count }} 人</div>
                 <div class="bar-track">
                   <span :style="{ height: trendHeight(day.count) }"></span>
                 </div>
@@ -137,6 +152,27 @@
               <span>{{ formatDateTime(user.created_at) }}</span>
             </div>
           </div>
+          <div v-if="recentUsersPagination.total" class="pagination">
+            <span>共 {{ recentUsersPagination.total }} 位用户 · 第 {{ recentUsersPagination.page }} / {{ recentUsersPagination.total_pages }} 页</span>
+            <div class="pagination-actions">
+              <button
+                type="button"
+                :disabled="usersLoading || recentUsersPagination.page <= 1"
+                @click="changeRecentUsersPage(recentUsersPagination.page - 1)"
+              >
+                <i class="bi bi-chevron-left"></i>
+                上一页
+              </button>
+              <button
+                type="button"
+                :disabled="usersLoading || recentUsersPagination.page >= recentUsersPagination.total_pages"
+                @click="changeRecentUsersPage(recentUsersPagination.page + 1)"
+              >
+                下一页
+                <i class="bi bi-chevron-right"></i>
+              </button>
+            </div>
+          </div>
         </section>
       </template>
     </main>
@@ -153,7 +189,9 @@ import PublicNav from '../components/PublicNav.vue'
 
 const dashboard = ref(null)
 const loading = ref(true)
+const usersLoading = ref(false)
 const errorMessage = ref('')
+const recentUsersPage = ref(1)
 
 const maxTrendCount = computed(() => {
   const values = dashboard.value?.registration_trend?.map(day => day.count) || [0]
@@ -178,6 +216,12 @@ const visitSummary = computed(() => ({
 }))
 
 const visitTrend = computed(() => dashboard.value?.visit_trend || [])
+const recentUsersPagination = computed(() => dashboard.value?.recent_users_pagination || {
+  page: 1,
+  page_size: 10,
+  total: 0,
+  total_pages: 1
+})
 
 const verifiedRate = computed(() => {
   const total = dashboard.value?.summary.total_users || 0
@@ -185,18 +229,28 @@ const verifiedRate = computed(() => {
   return Math.round((dashboard.value.summary.verified_users / total) * 100)
 })
 
-const loadDashboard = async () => {
-  loading.value = true
+const loadDashboard = async ({ page = recentUsersPage.value, keepContent = false } = {}) => {
+  if (keepContent) {
+    usersLoading.value = true
+  } else {
+    loading.value = true
+  }
   errorMessage.value = ''
   try {
-    const { data } = await adminApi.getDashboard()
+    const { data } = await adminApi.getDashboard({ recent_users_page: page })
     dashboard.value = data.data
+    recentUsersPage.value = data.data.recent_users_pagination?.page || 1
   } catch (err) {
-    dashboard.value = null
+    if (!keepContent) dashboard.value = null
     errorMessage.value = err.response?.data?.message || '加载管理员统计失败'
   } finally {
     loading.value = false
+    usersLoading.value = false
   }
+}
+
+const changeRecentUsersPage = (page) => {
+  loadDashboard({ page, keepContent: true })
 }
 
 const trendHeight = (count) => {
@@ -212,12 +266,13 @@ const providerLabel = (provider) => {
 }
 
 const shortDate = (value) => {
-  const date = new Date(value)
-  return `${date.getMonth() + 1}/${date.getDate()}`
+  const [, month, day] = value.split('-')
+  return `${Number(month)}/${Number(day)}`
 }
 
 const formatDateTime = (value) => {
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -363,10 +418,38 @@ onMounted(loadDashboard)
 }
 
 .trend-bar {
+  position: relative;
   min-width: 0;
   display: grid;
   gap: 6px;
   justify-items: center;
+  outline: none;
+}
+
+.trend-tooltip {
+  position: absolute;
+  top: -40px;
+  left: 50%;
+  z-index: 2;
+  padding: 7px 9px;
+  border: 1px solid #E4E8F5;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 7px 18px rgba(15, 23, 42, 0.12);
+  color: #101828;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.trend-bar:hover .trend-tooltip,
+.trend-bar:focus-visible .trend-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 .bar-track {
@@ -503,6 +586,46 @@ onMounted(loadDashboard)
 .ok { color: #0B8B62; font-weight: 750; }
 .warn { color: #D97706; font-weight: 750; }
 
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 12px 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.pagination-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pagination-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #E4E8F5;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pagination-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pagination-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .state-panel {
   min-height: 260px;
   display: grid;
@@ -548,6 +671,11 @@ onMounted(loadDashboard)
   .metric-grid,
   .dashboard-grid {
     grid-template-columns: 1fr;
+  }
+
+  .pagination {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>

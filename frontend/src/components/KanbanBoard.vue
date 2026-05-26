@@ -331,7 +331,8 @@ const props = defineProps({
   sprints: { type: Array, default: () => [] },
   selectedSprintId: { type: String, default: null },
   selectedYear: { type: Number, default: new Date().getFullYear() },
-  availableYears: { type: Array, default: () => [] }
+  availableYears: { type: Array, default: () => [] },
+  sprintColumns: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits([
@@ -369,10 +370,10 @@ const currentSprintGoal = computed(() => {
   return s?.goal?.trim() || ''
 })
 
-// 列数据（从 project.columns 取，不再单独请求后端）
+// 列数据由当前 Sprint 独立持有。
 const columns = computed(() => {
-  if (!props.project?.columns?.length) return []
-  return [...props.project.columns]
+  if (!props.sprintColumns?.length) return []
+  return [...props.sprintColumns]
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
     .map(c => ({
       status: c.id,
@@ -389,12 +390,16 @@ const syncColumnsToList = () => {
 }
 
 const loadColumns = async () => {
-  if (props.project?.columns?.length) {
+  if (props.sprintColumns?.length) {
     syncColumnsToList()
     return
   }
+  if (!props.selectedSprintId) {
+    columnsList.value = []
+    return
+  }
   try {
-    const { data } = await columnApi.getAll(props.project.id)
+    const { data } = await columnApi.getAll(props.selectedSprintId)
     columnsList.value = data.data.map(c => ({
       status: c.id,
       label: c.label,
@@ -448,7 +453,7 @@ const initColumnSortable = () => {
         id: c.status,
         sort_order: i
       }))
-      columnApi.reorder(props.project?.id, orders).catch(() => loadColumns())
+      columnApi.reorder(props.selectedSprintId, orders).catch(() => loadColumns())
     }
   })
 }
@@ -621,10 +626,9 @@ watch(showAddColumn, async (val) => {
 })
 
 const createColumn = async () => {
-  if (!newColumnName.value.trim()) return
+  if (!newColumnName.value.trim() || !props.selectedSprintId) return
   try {
-    await columnApi.create(props.project.id, newColumnName.value.trim(), newColumnColor.value)
-    // 通知父组件更新 project（因为 columns 是 computed 从 project 取的）
+    await columnApi.create(props.selectedSprintId, newColumnName.value.trim(), newColumnColor.value)
     emit('columns-changed')
     showAddColumn.value = false
   } catch {
@@ -634,15 +638,16 @@ const createColumn = async () => {
 
 // 重命名列
 const handleRenameColumn = async ({ status, label }) => {
+  if (!props.selectedSprintId) return
   try {
-    await columnApi.update(props.project.id, status, { label })
+    await columnApi.update(props.selectedSprintId, status, { label })
     emit('columns-changed')
   } catch { /* 静默失败 */ }
 }
 
 // 删除列
 const handleDeleteColumn = (status) => {
-  const col = props.project.columns.find(c => c.status === status)
+  const col = columnsList.value.find(c => c.status === status)
   const label = col?.label || '此'
   confirmModal.title = '删除列'
   confirmModal.message = `确定删除「${label}」列？该列中的所有卡片将一并删除，操作不可撤销。`
@@ -650,7 +655,7 @@ const handleDeleteColumn = (status) => {
   confirmModal.onConfirm = async () => {
     confirmModal.visible = false
     try {
-      await columnApi.delete(props.project.id, status)
+      await columnApi.delete(props.selectedSprintId, status)
       emit('columns-changed')
     } catch { /* 静默失败 */ }
   }
@@ -679,7 +684,7 @@ const getTasksByStatus = (status) =>
 const handleReorder = (orders) => emit('reorder', orders)
 
 // 列变更后同步列表
-watch(() => props.project?.columns, () => {
+watch(() => [props.selectedSprintId, props.sprintColumns], () => {
   syncColumnsToList()
 }, { deep: true })
 </script>

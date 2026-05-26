@@ -529,6 +529,19 @@ const goBlog = () => {
   color: #101828;
 }
 
+.article-content :deep(.article-image) {
+  margin: 28px 0;
+}
+
+.article-content :deep(.article-image img) {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #E4E8F5;
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm);
+}
+
 @media (max-width: 860px) {
   .blog-nav-inner,
   .blog-shell,

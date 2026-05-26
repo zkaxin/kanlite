@@ -123,12 +123,14 @@ const USER_DB_SCHEMA = `
   );
 
   CREATE TABLE IF NOT EXISTS sprints (
-    id          TEXT PRIMARY KEY,
-    project_id  TEXT NOT NULL,
-    name        TEXT NOT NULL,
-    end_date    TEXT NOT NULL,
-    goal        TEXT DEFAULT '',
-    created_at  TEXT NOT NULL,
+    id              TEXT PRIMARY KEY,
+    project_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    end_date        TEXT NOT NULL,
+    goal            TEXT DEFAULT '',
+    columns         TEXT NOT NULL DEFAULT '[]',
+    next_column_num INTEGER DEFAULT 1,
+    created_at      TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 
@@ -242,9 +244,13 @@ for (const project of allProjects) {
   const sprints = sharedDb.prepare('SELECT * FROM sprints WHERE project_id = ?').all(project.id)
   for (const sprint of sprints) {
     userDb.prepare(`
-      INSERT OR IGNORE INTO sprints (id, project_id, name, end_date, goal, created_at)
-      VALUES (@id, @project_id, @name, @end_date, @goal, @created_at)
-    `).run(sprint)
+      INSERT OR IGNORE INTO sprints (id, project_id, name, end_date, goal, columns, next_column_num, created_at)
+      VALUES (@id, @project_id, @name, @end_date, @goal, @columns, @next_column_num, @created_at)
+    `).run({
+      ...sprint,
+      columns: project.columns || '[]',
+      next_column_num: project.next_column_num || 1
+    })
     stats.sprints++
   }
 

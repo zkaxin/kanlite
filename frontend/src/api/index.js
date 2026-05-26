@@ -103,13 +103,13 @@ export const projectApi = {
   updateTagLabels: (id, tag_labels) => http.put(`/projects/${id}/tag-labels`, { tag_labels })
 }
 
-// 列接口（项目级）
+// 列接口（Sprint 级）
 export const columnApi = {
-  getAll: (projectId) => http.get(`/projects/${projectId}/columns`),
-  create: (projectId, label, color) => http.post(`/projects/${projectId}/columns`, { label, color }),
-  update: (projectId, colId, data) => http.put(`/projects/${projectId}/columns/${colId}`, data),
-  delete: (projectId, colId) => http.delete(`/projects/${projectId}/columns/${colId}`),
-  reorder: (projectId, orders) => http.patch(`/projects/${projectId}/columns/reorder`, { orders })
+  getAll: (sprintId) => http.get(`/sprints/${sprintId}/columns`),
+  create: (sprintId, label, color) => http.post(`/sprints/${sprintId}/columns`, { label, color }),
+  update: (sprintId, colId, data) => http.put(`/sprints/${sprintId}/columns/${colId}`, data),
+  delete: (sprintId, colId) => http.delete(`/sprints/${sprintId}/columns/${colId}`),
+  reorder: (sprintId, orders) => http.patch(`/sprints/${sprintId}/columns/reorder`, { orders })
 }
 
 // Sprint 接口
@@ -156,7 +156,7 @@ export const userApi = {
 
 // 管理员 Dashboard（仅平台账号与存储元信息）
 export const adminApi = {
-  getDashboard: () => http.get('/admin/dashboard')
+  getDashboard: (params = {}) => http.get('/admin/dashboard', { params })
 }
 
 // 评论接口

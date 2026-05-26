@@ -420,12 +420,14 @@ function initUserSchema(db) {
     );
 
     CREATE TABLE IF NOT EXISTS sprints (
-      id          TEXT PRIMARY KEY,
-      project_id  TEXT NOT NULL,
-      name        TEXT NOT NULL,
-      end_date    TEXT NOT NULL,
-      goal        TEXT DEFAULT '',
-      created_at  TEXT NOT NULL,
+      id              TEXT PRIMARY KEY,
+      project_id      TEXT NOT NULL,
+      name            TEXT NOT NULL,
+      end_date        TEXT NOT NULL,
+      goal            TEXT DEFAULT '',
+      columns         TEXT NOT NULL DEFAULT '[]',
+      next_column_num INTEGER DEFAULT 1,
+      created_at      TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
 
@@ -473,6 +475,25 @@ function initUserSchema(db) {
   const projectsCols = db.prepare('PRAGMA table_info(projects)').all().map(c => c.name)
   if (!projectsCols.includes('tag_labels')) {
     db.exec("ALTER TABLE projects ADD COLUMN tag_labels TEXT DEFAULT '{}'")
+  }
+
+  // 迁移：Sprint 使用独立列配置，旧数据从项目列复制为每个 Sprint 的初始配置。
+  const sprintsCols = db.prepare('PRAGMA table_info(sprints)').all().map(c => c.name)
+  if (!sprintsCols.includes('columns')) {
+    db.exec("ALTER TABLE sprints ADD COLUMN columns TEXT NOT NULL DEFAULT '[]'")
+  }
+  if (!sprintsCols.includes('next_column_num')) {
+    db.exec('ALTER TABLE sprints ADD COLUMN next_column_num INTEGER DEFAULT 1')
+  }
+  const sprintColumnsMigrated = db.prepare("SELECT value FROM _meta WHERE key = '_sprint_columns_migrated'").get()
+  if (!sprintColumnsMigrated) {
+    db.exec(`
+      UPDATE sprints
+      SET columns = COALESCE((SELECT projects.columns FROM projects WHERE projects.id = sprints.project_id), '[]'),
+          next_column_num = COALESCE((SELECT projects.next_column_num FROM projects WHERE projects.id = sprints.project_id), 1)
+      WHERE columns IS NULL OR columns = '[]';
+    `)
+    db.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('_sprint_columns_migrated', '1')").run()
   }
 
   // 迁移：优先级值从 high/medium/low 转换为 P1/P2/P3（v0.18.2）

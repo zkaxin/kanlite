@@ -1,6 +1,8 @@
 import securityDesignMd from '../../../docs/kanlite-security-design-2026-05-22.md?raw'
+import useGuideMd from '../../../docs/kanlite-simple-use-guide-2026-05-26.md?raw'
 
 const securitySlug = 'kanlite-security-design-2026-05-22'
+const useGuideSlug = 'kanlite-simple-use-guide-2026-05-26'
 
 function escapeHtml(value) {
   return value
@@ -82,6 +84,14 @@ export function markdownToHtml(markdown) {
       continue
     }
 
+    const image = line.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
+    if (image) {
+      closeParagraph()
+      closeList()
+      html.push(`<figure class="article-image"><img src="${escapeHtml(image[2])}" alt="${escapeHtml(image[1])}" loading="lazy"></figure>`)
+      continue
+    }
+
     const heading = line.match(/^(#{1,3})\s+(.+)$/)
     if (heading) {
       closeParagraph()
@@ -124,6 +134,17 @@ export function markdownToHtml(markdown) {
 }
 
 export const blogPosts = [
+  {
+    slug: useGuideSlug,
+    title: 'KanLite 简单使用教程',
+    date: '2026-05-26',
+    category: '使用教程',
+    readingMinutes: 5,
+    cover: '/blog/kanlite-use-guide/board-columns.png',
+    excerpt: '第一次使用 KanLite？从创建项目、添加任务卡片、编辑详情，到开启第一个 Sprint，快速建立自己的推进节奏。',
+    tags: ['入门教程', '看板', '任务管理', 'Sprint'],
+    content: useGuideMd
+  },
   {
     slug: securitySlug,
     title: 'KanLite 安全设计方案：把隐私保护放在产品架构的第一层',

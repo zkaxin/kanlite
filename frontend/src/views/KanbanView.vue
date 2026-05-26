@@ -55,6 +55,7 @@
         :selectedSprintId="selectedSprintId"
         :selectedYear="selectedYear"
         :availableYears="availableYears"
+        :sprintColumns="currentColumns"
         @add-task="openTaskModal(null, $event)"
         @edit-task="openTaskModal"
         @delete-task="confirmDeleteTask"
@@ -63,7 +64,7 @@
         @change-year="handleYearChange"
         @change-sprint="handleSprintChange"
         @create-sprint="handleCreateSprint"
-        @columns-changed="refreshCurrentProject"
+        @columns-changed="refreshCurrentSprintColumns"
         @delete-sprint="handleDeleteSprint"
         @update-sprint-goal="handleUpdateSprintGoal"
       />
@@ -195,19 +196,20 @@ const confirmModal = reactive({
   onConfirm: null
 })
 
-// 列数据（从当前 project.columns 取，项目级）
+const currentSprint = computed(() =>
+  allSprints.value.find(s => s.id === selectedSprintId.value) || null
+)
+
+// 列数据由当前 Sprint 独立持有。
 const currentColumns = computed(() => {
-  if (!currentProject.value?.columns?.length) return []
-  return [...currentProject.value.columns]
+  if (!currentSprint.value?.columns?.length) return []
+  return [...currentSprint.value.columns]
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
 })
 
-// 列变更后重新加载项目数据（刷新 columns）
-const refreshCurrentProject = async () => {
-  try {
-    const { data } = await projectApi.getAll()
-    projects.value = data.data
-  } catch { /* 静默 */ }
+const refreshCurrentSprintColumns = async () => {
+  if (!currentProjectId.value) return
+  await loadSprints(currentProjectId.value)
 }
 
 // 监听路由参数变化（浏览器前进/后退）

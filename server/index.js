@@ -340,6 +340,11 @@ function getTask(userDb, id) {
 function getSprint(userDb, id) {
   return userDb.prepare('SELECT * FROM sprints WHERE id = ?').get(id)
 }
+
+function parseSprint(sprint) {
+  if (!sprint) return sprint
+  return { ...sprint, columns: JSON.parse(sprint.columns || '[]') }
+}
 function getComment(userDb, id) {
   return userDb.prepare('SELECT * FROM comments WHERE id = ?').get(id)
 }
@@ -814,8 +819,21 @@ app.post('/auth/claim-legacy', authMiddleware, (req, res) => {
 })
 
 // ==================== 管理员 Dashboard（仅账号与平台统计，不读取用户业务明文）====================
+const DASHBOARD_TIMEZONE_OFFSET_MS = 8 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+
 function dateKey(value) {
-  return new Date(value).toISOString().slice(0, 10)
+  return new Date(new Date(value).getTime() + DASHBOARD_TIMEZONE_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+function startOfDashboardDay(value = new Date()) {
+  const shifted = new Date(new Date(value).getTime() + DASHBOARD_TIMEZONE_OFFSET_MS)
+  const shiftedDayStart = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate())
+  return new Date(shiftedDayStart - DASHBOARD_TIMEZONE_OFFSET_MS)
+}
+
+function addDashboardDays(value, days) {
+  return new Date(value.getTime() + days * DAY_MS)
 }
 
 function maskEmail(email = '') {
@@ -873,9 +891,9 @@ function getVisitStats(globalDb, startDate) {
 app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
   const globalDb = req.globalDb
   const now = new Date()
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000)
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000)
+  const todayStart = startOfDashboardDay(now)
+  const sevenDaysAgo = addDashboardDays(todayStart, -6)
+  const thirtyDaysAgo = addDashboardDays(todayStart, -29)
 
   const users = globalDb.prepare(`
     SELECT id, email, display_name, provider, email_verified, created_at, updated_at
@@ -921,8 +939,8 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
   const registrationTrend = []
   const visitTrend = []
   for (let i = 13; i >= 0; i -= 1) {
-    const day = new Date(Date.now() - i * 24 * 3600 * 1000)
-    const nextDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+    const day = addDashboardDays(todayStart, -i)
+    const nextDay = addDashboardDays(day, 1)
     const key = dateKey(day)
     registrationTrend.push({
       date: key,
@@ -935,7 +953,7 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
         COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) as dau
       FROM access_logs
       WHERE created_at >= ? AND created_at < ?
-    `).get(new Date(day.getFullYear(), day.getMonth(), day.getDate()).toISOString(), nextDay.toISOString())
+    `).get(day.toISOString(), nextDay.toISOString())
     visitTrend.push({
       date: key,
       pv: visitDay.pv || 0,
@@ -944,7 +962,15 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
     })
   }
 
-  const enrichedUsers = users.slice(0, 12).map(user => {
+  const recentUsersPageSize = 10
+  const recentUsersTotalPages = Math.max(1, Math.ceil(users.length / recentUsersPageSize))
+  const requestedRecentUsersPage = Number.parseInt(req.query.recent_users_page, 10)
+  const recentUsersPage = Math.min(
+    Math.max(Number.isFinite(requestedRecentUsersPage) ? requestedRecentUsersPage : 1, 1),
+    recentUsersTotalPages
+  )
+  const recentUsersOffset = (recentUsersPage - 1) * recentUsersPageSize
+  const enrichedUsers = users.slice(recentUsersOffset, recentUsersOffset + recentUsersPageSize).map(user => {
     const dbFile = dbFileMap.get(user.id)
     return {
       id: user.id,
@@ -1006,6 +1032,12 @@ app.get('/api/admin/dashboard', adminMiddleware, (req, res) => {
       registration_trend: registrationTrend,
       visit_trend: visitTrend,
       recent_users: enrichedUsers,
+      recent_users_pagination: {
+        page: recentUsersPage,
+        page_size: recentUsersPageSize,
+        total: users.length,
+        total_pages: recentUsersTotalPages
+      },
       storage: {
         files: dbFiles.files.length,
         total_bytes: dbFiles.totalBytes,
@@ -1269,9 +1301,9 @@ app.post('/api/projects', (req, res) => {
   // 自动为新建项目创建默认 Sprint（end_date 默认为今天）
   const todayDate = new Date().toISOString().split('T')[0]
   req.userDb.prepare(`
-    INSERT INTO sprints (id, project_id, name, end_date, goal, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(genId(), id, '默认Sprint', todayDate, '', now)
+    INSERT INTO sprints (id, project_id, name, end_date, goal, columns, next_column_num, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(genId(), id, '默认Sprint', todayDate, '', JSON.stringify(DEFAULT_COLUMNS.map(c => ({ ...c }))), 1, now)
 })
 
 // PUT /api/projects/:id — 更新项目名（需验证归属）
@@ -1299,82 +1331,82 @@ app.delete('/api/projects/:id', (req, res) => {
   res.json({ success: true })
 })
 
-// ==================== 列接口（需验证项目归属）====================
+// ==================== 列接口（以 Sprint 为范围）====================
 
-app.get('/api/projects/:id/columns', (req, res) => {
-  const projectId = req.params.id
-  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
-  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+app.get('/api/sprints/:id/columns', (req, res) => {
+  const sprint = verifySprintOwner(req.userDb, req.params.id, req.userId)
+  if (!sprint) return res.status(403).json({ success: false, message: '无权访问此Sprint' })
 
-  const columns = JSON.parse(proj.columns || '[]')
+  const columns = JSON.parse(sprint.columns || '[]')
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
   res.json({ success: true, data: columns })
 })
 
-app.post('/api/projects/:id/columns', (req, res) => {
-  const projectId = req.params.id
+app.post('/api/sprints/:id/columns', (req, res) => {
+  const sprintId = req.params.id
   const { label, color } = req.body
   if (!label?.trim()) return res.status(400).json({ success: false, message: '列名称不能为空' })
-  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
-  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+  const sprint = verifySprintOwner(req.userDb, sprintId, req.userId)
+  if (!sprint) return res.status(403).json({ success: false, message: '无权访问此Sprint' })
 
-  const columns = JSON.parse(proj.columns || '[]')
+  const columns = JSON.parse(sprint.columns || '[]')
   const maxOrder = columns.reduce((m, c) => Math.max(m, c.sort_order ?? 0), -1)
-  const colNum = proj.next_column_num || 0
+  const colNum = sprint.next_column_num || 0
   const colId = `col_${colNum}`
 
   const column = { id: colId, label: label.trim(), color: color || '#8b8b8b', sort_order: maxOrder + 1 }
   columns.push(column)
 
-  req.userDb.prepare('UPDATE projects SET columns = ?, next_column_num = ? WHERE id = ?')
-    .run(JSON.stringify(columns), colNum + 1, projectId)
+  req.userDb.prepare('UPDATE sprints SET columns = ?, next_column_num = ? WHERE id = ?')
+    .run(JSON.stringify(columns), colNum + 1, sprintId)
 
   res.json({ success: true, data: column })
 })
 
-app.put('/api/projects/:id/columns/:colId', (req, res) => {
-  const { id: projectId, colId } = req.params
+app.put('/api/sprints/:id/columns/:colId', (req, res) => {
+  const { id: sprintId, colId } = req.params
   const { label, color } = req.body
-  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
-  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+  const sprint = verifySprintOwner(req.userDb, sprintId, req.userId)
+  if (!sprint) return res.status(403).json({ success: false, message: '无权访问此Sprint' })
 
-  let columns = JSON.parse(proj.columns || '[]')
+  const columns = JSON.parse(sprint.columns || '[]')
   const col = columns.find(c => c.id === colId)
   if (!col) return res.status(404).json({ success: false, message: '列不存在' })
 
   if (label?.trim()) col.label = label.trim()
   if (color) col.color = color
 
-  req.userDb.prepare('UPDATE projects SET columns = ? WHERE id = ?').run(JSON.stringify(columns), projectId)
+  req.userDb.prepare('UPDATE sprints SET columns = ? WHERE id = ?').run(JSON.stringify(columns), sprintId)
   res.json({ success: true, data: col })
 })
 
-app.delete('/api/projects/:id/columns/:colId', (req, res) => {
-  const { id: projectId, colId } = req.params
-  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
-  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+app.delete('/api/sprints/:id/columns/:colId', (req, res) => {
+  const { id: sprintId, colId } = req.params
+  const sprint = verifySprintOwner(req.userDb, sprintId, req.userId)
+  if (!sprint) return res.status(403).json({ success: false, message: '无权访问此Sprint' })
 
-  let columns = JSON.parse(proj.columns || '[]')
+  let columns = JSON.parse(sprint.columns || '[]')
   columns = columns.filter(c => c.id !== colId)
 
-  const delTasks = req.userDb.prepare('DELETE FROM tasks WHERE project_id = ? AND status = ?').run(projectId, colId)
-  req.userDb.prepare('UPDATE projects SET columns = ? WHERE id = ?').run(JSON.stringify(columns), projectId)
+  const delTasks = req.userDb.prepare('DELETE FROM tasks WHERE project_id = ? AND sprint_id = ? AND status = ?')
+    .run(sprint.project_id, sprintId, colId)
+  req.userDb.prepare('UPDATE sprints SET columns = ? WHERE id = ?').run(JSON.stringify(columns), sprintId)
   res.json({ success: true, data: { deletedTasks: delTasks.changes } })
 })
 
-app.patch('/api/projects/:id/columns/reorder', (req, res) => {
-  const projectId = req.params.id
+app.patch('/api/sprints/:id/columns/reorder', (req, res) => {
+  const sprintId = req.params.id
   const { orders } = req.body
   if (!Array.isArray(orders)) return res.status(400).json({ success: false, message: '参数格式错误' })
-  const proj = verifyProjectOwner(req.userDb, projectId, req.userId)
-  if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
+  const sprint = verifySprintOwner(req.userDb, sprintId, req.userId)
+  if (!sprint) return res.status(403).json({ success: false, message: '无权访问此Sprint' })
 
-  let columns = JSON.parse(proj.columns || '[]')
+  const columns = JSON.parse(sprint.columns || '[]')
   for (const { id, sort_order } of orders) {
     const col = columns.find(c => c.id === id)
     if (col) col.sort_order = sort_order
   }
-  req.userDb.prepare('UPDATE projects SET columns = ? WHERE id = ?').run(JSON.stringify(columns), projectId)
+  req.userDb.prepare('UPDATE sprints SET columns = ? WHERE id = ?').run(JSON.stringify(columns), sprintId)
   res.json({ success: true })
 })
 
@@ -1407,6 +1439,7 @@ app.get('/api/projects/:id/sprints', (req, res) => {
   if (!proj) return res.status(403).json({ success: false, message: '无权访问此项目' })
 
   const sprints = req.userDb.prepare('SELECT * FROM sprints WHERE project_id = ? ORDER BY end_date DESC').all(projectId)
+    .map(parseSprint)
   res.json({ success: true, data: sprints })
 })
 
@@ -1432,18 +1465,22 @@ app.post('/api/sprints', (req, res) => {
 
   const id = genUniqueId(req.userDb)
   const now = new Date().toISOString()
+  const prevSprint = req.userDb.prepare(
+    'SELECT * FROM sprints WHERE project_id = ? ORDER BY end_date DESC LIMIT 1'
+  ).get(project_id)
+  const initialColumns = prevSprint?.columns || proj.columns || JSON.stringify(DEFAULT_COLUMNS.map(c => ({ ...c })))
+  const initialNextColumnNum = prevSprint?.next_column_num || proj.next_column_num || 1
   req.userDb.prepare(
-    'INSERT INTO sprints (id, project_id, name, end_date, goal, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, project_id, sprintName, end_date, goal || '', now)
+    'INSERT INTO sprints (id, project_id, name, end_date, goal, columns, next_column_num, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, project_id, sprintName, end_date, goal || '', initialColumns, initialNextColumnNum, now)
 
-  const sprint = { id, project_id, name: sprintName, end_date, goal: goal || '', created_at: now }
+  const sprint = parseSprint({
+    id, project_id, name: sprintName, end_date, goal: goal || '',
+    columns: initialColumns, next_column_num: initialNextColumnNum, created_at: now
+  })
 
   // 复制未完成卡片
   if (copy_incomplete) {
-    const prevSprint = req.userDb.prepare(
-      'SELECT id FROM sprints WHERE project_id = ? AND id != ? ORDER BY end_date DESC LIMIT 1'
-    ).get(project_id, id)
-
     if (prevSprint) {
       const incompleteTasks = req.userDb.prepare(
         'SELECT * FROM tasks WHERE project_id = ? AND sprint_id = ? AND progress < 100'
@@ -1486,7 +1523,7 @@ app.put('/api/sprints/:id', (req, res) => {
     params.push(id)
     req.userDb.prepare(`UPDATE sprints SET ${updates.join(', ')} WHERE id = ?`).run(...params)
   }
-  res.json({ success: true, data: getSprint(req.userDb, id) })
+  res.json({ success: true, data: parseSprint(getSprint(req.userDb, id)) })
 })
 
 app.delete('/api/sprints/:id', (req, res) => {
@@ -1838,7 +1875,7 @@ app.get('/api/export', (req, res) => {
   if (projectIds.length > 0) {
     const placeholders = projectIds.map(() => '?').join(',')
     tasks = req.userDb.prepare(`SELECT * FROM tasks WHERE project_id IN (${placeholders})`).all(...projectIds)
-    sprints = req.userDb.prepare(`SELECT * FROM sprints WHERE project_id IN (${placeholders})`).all(...projectIds)
+    sprints = req.userDb.prepare(`SELECT * FROM sprints WHERE project_id IN (${placeholders})`).all(...projectIds).map(parseSprint)
     comments = req.userDb.prepare(`SELECT * FROM comments WHERE task_id IN (SELECT id FROM tasks WHERE project_id IN (${placeholders}))`).all(...projectIds)
   } else {
     tasks = []
