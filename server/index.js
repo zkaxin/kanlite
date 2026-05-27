@@ -15,7 +15,15 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth20'
 dotenv.config()
 
 // 导入数据库工厂（一人一库）
-import { getGlobalDb, getUserDb, closeAll, initNewUserDb, evictUserCache, rekeyUserDb } from './db-factory.js'
+import {
+  getGlobalDb,
+  getUserDb,
+  closeAll,
+  initNewUserDb,
+  evictUserCache,
+  rekeyUserDb,
+  upgradeUserDbAfterLogin
+} from './db-factory.js'
 
 // 导入密钥工具函数
 import { deriveKey, generateSalt, generateDbKey, encryptDbKey, decryptDbKey } from './helpers/db-key.js'
@@ -205,6 +213,7 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
         }
 
         user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
+        upgradeUserDbAfterLogin(user.id, user.db_key_server)
         return done(null, user)
       }
 
@@ -227,6 +236,7 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
         }
 
         user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
+        upgradeUserDbAfterLogin(user.id, user.db_key_server)
         return done(null, user)
       }
 
@@ -577,6 +587,9 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
       }
     }
 
+    const loginDbKeys = `${deriveKey(password, dbKeySalt)},${deriveLegacyKey(password, dbKeySalt)}`
+    upgradeUserDbAfterLogin(user.id, loginDbKeys)
+
     // 签发 token
     const userData = { id: user.id, email: user.email, display_name: user.display_name, avatar_url: user.avatar_url }
     const accessToken = signAccessToken(userData)
@@ -733,6 +746,13 @@ app.post('/auth/refresh', createRateLimitMiddleware(authLimiter), (req, res) => 
     const result = verifyRefreshToken(token)
     res.json({ success: true, data: result })
   } catch (err) {
+    if (err.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+      return res.status(409).json({
+        success: false,
+        error: err.message,
+        code: err.code
+      })
+    }
     res.clearCookie('refresh_token')
     res.status(401).json({ success: false, error: err.message })
   }

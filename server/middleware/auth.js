@@ -5,7 +5,7 @@
  */
 import 'dotenv/config'
 import jwt from 'jsonwebtoken'
-import { getGlobalDb, getUserDb } from '../db-factory.js'
+import { getGlobalDb, getUserDb, requiresUserDbUpgrade } from '../db-factory.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'kanlite-dev-secret-change-in-production-2026'
 const JWT_REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES || '30d'
@@ -67,8 +67,14 @@ export function verifyRefreshToken(token) {
     throw new Error('刷新令牌已过期，请重新登录')
   }
 
-  const user = db.prepare('SELECT id, email, display_name, avatar_url, db_key_salt, db_key_server FROM users WHERE id = ?').get(record.user_id)
+  const user = db.prepare('SELECT id, email, display_name, avatar_url, db_key_salt, db_key_server, user_db_schema_version FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
+
+  if (requiresUserDbUpgrade(user.user_db_schema_version)) {
+    const error = new Error('新版本发布，请退出后重新登录')
+    error.code = 'USER_DB_UPGRADE_LOGIN_REQUIRED'
+    throw error
+  }
 
   const newAccessToken = signAccessToken(user)
 
@@ -112,6 +118,15 @@ export function authMiddleware(req, res, next) {
     req.userId = payload.sub
     req.userEmail = payload.email
     req.globalDb = getGlobalDb()
+
+    const userSchema = req.globalDb.prepare('SELECT user_db_schema_version FROM users WHERE id = ?').get(payload.sub)
+    if (!userSchema || requiresUserDbUpgrade(userSchema.user_db_schema_version)) {
+      return res.status(409).json({
+        success: false,
+        message: '新版本发布，请退出后重新登录',
+        code: 'USER_DB_UPGRADE_LOGIN_REQUIRED'
+      })
+    }
 
     // 从 X-DB-Key header 获取数据库密钥（前端 PBKDF2 派生或 OAuth db_key_server）
     const dbKey = req.headers['x-db-key'] || null

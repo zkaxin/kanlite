@@ -93,6 +93,11 @@ router.beforeEach(async (to, from, next) => {
     await auth.restoreSession()
   }
 
+  if (auth.upgradeLoginRequired) {
+    // 允许保留当前页面，由顶层升级确认弹窗阻止继续操作。
+    return next()
+  }
+
   // 需要鉴权的页面
   if (to.meta.requiresAuth && !auth.isLoggedIn) {
     return next({ path: '/login', query: { redirect: to.fullPath } })

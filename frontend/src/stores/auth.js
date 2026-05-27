@@ -57,6 +57,7 @@ export const useAuthStore = defineStore('auth', {
     token: null,       // access_token（内存，页面刷新丢失）
     user: null,        // 当前用户信息 { id, email, display_name }
     dbKey: null,       // 用户数据库解密密钥（仅存内存 + sessionStorage）
+    upgradeLoginRequired: false, // 用户库发布升级后，旧会话需重新登录
     initialized: false,   // 是否已尝试从 /auth/me 恢复会话
     _restorePromise: null // 缓存恢复会话的 promise，防止并发重复调用
   }),
@@ -103,6 +104,7 @@ export const useAuthStore = defineStore('auth', {
     setAuth(token, user) {
       this.token = token
       this.user = user
+      this.upgradeLoginRequired = false
       try { sessionStorage.setItem('kanlite_token', token) } catch {}
       try { sessionStorage.setItem('kanlite_user', JSON.stringify(user)) } catch{}
     },
@@ -168,7 +170,11 @@ export const useAuthStore = defineStore('auth', {
         }
         return !!payload.success
       } catch (err) {
-        this.clearAuth()
+        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+          this.upgradeLoginRequired = true
+        } else {
+          this.clearAuth()
+        }
         return false
       }
     },
@@ -183,8 +189,12 @@ export const useAuthStore = defineStore('auth', {
         if (payload.success && payload.data) {
           this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
         }
-      } catch {
-        this.clearAuth()
+      } catch (err) {
+        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+          this.upgradeLoginRequired = true
+        } else {
+          this.clearAuth()
+        }
         throw new Error('登录已过期')
       }
     },

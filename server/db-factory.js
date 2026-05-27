@@ -20,6 +20,13 @@ const DATA_DIR = process.env.DATA_DIR || path.join(import.meta.dirname || path.d
 const GLOBAL_DB_PATH = path.join(DATA_DIR, 'global.db')
 const USERS_DIR = path.join(DATA_DIR, 'users')
 
+/**
+ * 用户业务库的目标结构版本。
+ * 只有当发布内容包含用户库 schema / 数据迁移时才提升此版本，
+ * 以要求已有会话重新登录后再执行升级。
+ */
+export const USER_DB_SCHEMA_VERSION = '1.1.4'
+
 // LRU 缓存
 const MAX_OPEN = 200
 const cache = new Map()
@@ -55,6 +62,37 @@ function lruSet(key, db) {
 /** 获取全局认证库（明文，不加密） */
 export function getGlobalDb() {
   return getDbByPath(GLOBAL_DB_PATH)
+}
+
+function compareSchemaVersions(left, right) {
+  const leftParts = String(left || '').split('.').map(Number)
+  const rightParts = String(right || '').split('.').map(Number)
+  const length = Math.max(leftParts.length, rightParts.length)
+  for (let i = 0; i < length; i++) {
+    const delta = (leftParts[i] || 0) - (rightParts[i] || 0)
+    if (delta !== 0) return delta
+  }
+  return 0
+}
+
+export function requiresUserDbUpgrade(schemaVersion) {
+  return !schemaVersion || compareSchemaVersions(schemaVersion, USER_DB_SCHEMA_VERSION) < 0
+}
+
+export function markUserDbSchemaCurrent(userId) {
+  getGlobalDb()
+    .prepare('UPDATE users SET user_db_schema_version = ? WHERE id = ?')
+    .run(USER_DB_SCHEMA_VERSION, userId)
+}
+
+/**
+ * 登录已确认用户身份且提供了数据库密钥后，才允许执行用户库迁移。
+ */
+export function upgradeUserDbAfterLogin(userId, dbKey) {
+  const userDb = getUserDb(userId, dbKey)
+  userDb.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)").run(USER_DB_SCHEMA_VERSION)
+  markUserDbSchemaCurrent(userId)
+  return userDb
 }
 
 /**
@@ -331,7 +369,8 @@ function initGlobalSchema(db) {
       updated_at       TEXT,
       db_key_salt      TEXT,
       db_key_server    TEXT,
-      db_key_recovery  TEXT
+      db_key_recovery  TEXT,
+      user_db_schema_version TEXT
     );
 
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -379,6 +418,9 @@ function initGlobalSchema(db) {
   }
   if (!cols.includes('db_key_recovery')) {
     db.exec(`ALTER TABLE users ADD COLUMN db_key_recovery TEXT`)
+  }
+  if (!cols.includes('user_db_schema_version')) {
+    db.exec(`ALTER TABLE users ADD COLUMN user_db_schema_version TEXT`)
   }
 
   const accessLogCols = db.prepare(`PRAGMA table_info(access_logs)`).all().map(c => c.name)
@@ -516,5 +558,7 @@ function initUserSchema(db) {
  */
 export function initNewUserDb(userId, dbKey = null) {
   const userDb = getUserDb(userId, dbKey)
+  userDb.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)").run(USER_DB_SCHEMA_VERSION)
+  markUserDbSchemaCurrent(userId)
   return userDb
 }

@@ -31,6 +31,12 @@ http.interceptors.response.use(
   res => res,
   async err => {
     const originalRequest = err.config
+    if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+      const authStore = await getAuthStore()
+      authStore.upgradeLoginRequired = true
+      return Promise.reject(err)
+    }
+
     // 避免死循环
     if (err.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true
@@ -48,8 +54,11 @@ http.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${authStore.token}`
         return http(originalRequest)
       } catch (refreshErr) {
-        // 刷新失败，跳转登录页
+        // 升级提醒由顶层确认弹窗处理，用户确认后再退出登录。
         const authStore = await getAuthStore()
+        if (authStore.upgradeLoginRequired) {
+          return Promise.reject(refreshErr)
+        }
         authStore.clearAuth()
         if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
           window.location.href = '/login'

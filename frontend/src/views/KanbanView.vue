@@ -35,6 +35,44 @@
 
       <!-- 无项目时的空状态 -->
       <div v-else-if="!currentProject" class="empty-state">
+        <div class="empty-user-avatar-wrapper" ref="userMenuRef">
+          <div
+            class="empty-user-avatar"
+            :style="userAvatarStyle"
+            :title="displayName"
+            @click.stop="toggleUserMenu"
+          >
+            <img v-if="userAvatarUrl" :src="userAvatarUrl" class="empty-user-avatar-img" @error="handleAvatarError" />
+            <span v-else>{{ avatarLetter }}</span>
+          </div>
+          <Transition name="dropdown">
+            <div v-if="showUserMenu" class="empty-user-menu">
+              <div class="empty-user-menu-header">
+                <div class="empty-user-menu-avatar" :style="userAvatarStyle">
+                  <img v-if="userAvatarUrl" :src="userAvatarUrl" class="empty-user-avatar-img" @error="handleAvatarError" />
+                  <span v-else>{{ avatarLetter }}</span>
+                </div>
+                <div class="empty-user-menu-info">
+                  <span class="empty-user-menu-name">{{ displayName }}</span>
+                  <span class="empty-user-menu-email">{{ userEmail }}</span>
+                </div>
+              </div>
+              <div class="empty-user-menu-divider"></div>
+              <button class="empty-user-menu-item" @click="goSettings">
+                <i class="bi bi-gear"></i>
+                个人设置
+              </button>
+              <button v-if="isAdminUser" class="empty-user-menu-item" @click="goAdminDashboard">
+                <i class="bi bi-speedometer2"></i>
+                管理员 Dashboard
+              </button>
+              <button class="empty-user-menu-item logout" @click="handleLogout">
+                <i class="bi bi-box-arrow-right"></i>
+                退出登录
+              </button>
+            </div>
+          </Transition>
+        </div>
         <div class="empty-state-inner">
           <div class="empty-logo-text">K</div>
           <h2>欢迎使用 KanLite</h2>
@@ -107,7 +145,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Sidebar from '../components/Sidebar.vue'
 import KanbanBoard from '../components/KanbanBoard.vue'
@@ -116,10 +154,13 @@ import ProjectModal from '../components/ProjectModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
 import { projectApi, taskApi, exportData, sprintApi, commentApi } from '../api'
+import { useAuthStore } from '../stores/auth.js'
+import { isAdminEmail } from '../utils/admin.js'
 import { clearLastKanbanProjectId, setLastKanbanProjectId } from '../utils/lastKanbanProject.js'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 // ==================== 状态 ====================
 const projects = ref([])
@@ -131,6 +172,49 @@ const sidebarCollapsed = ref(false)
 let sidebarHoverTimer = null
 let justCollapsed = false
 let manualExpanded = false // 手动点击展开的标志
+
+// 无项目空状态下仍提供账户入口。
+const avatarColors = computed(() => auth.avatarColors)
+const avatarLetter = computed(() => auth.avatarLetter)
+const displayName = computed(() => auth.displayName)
+const userEmail = computed(() => auth.user?.email || '')
+const userAvatarUrl = computed(() => auth.user?.avatar_url || '')
+const isAdminUser = computed(() => isAdminEmail(userEmail.value))
+const userAvatarStyle = computed(() => ({
+  background: userAvatarUrl.value ? 'none' : `linear-gradient(135deg, ${avatarColors.value[0]}, ${avatarColors.value[1]})`
+}))
+const showUserMenu = ref(false)
+const userMenuRef = ref(null)
+
+const handleAvatarError = (event) => {
+  event.target.style.display = 'none'
+}
+
+const toggleUserMenu = () => {
+  showUserMenu.value = !showUserMenu.value
+}
+
+const handleClickOutside = (event) => {
+  if (userMenuRef.value && !userMenuRef.value.contains(event.target)) {
+    showUserMenu.value = false
+  }
+}
+
+const goSettings = () => {
+  showUserMenu.value = false
+  router.push('/settings')
+}
+
+const goAdminDashboard = () => {
+  showUserMenu.value = false
+  router.push('/admin/dashboard')
+}
+
+const handleLogout = async () => {
+  showUserMenu.value = false
+  await auth.logout()
+  router.push('/login')
+}
 
 // Sprint 状态
 const allSprints = ref([]) // 当前项目的所有 Sprint
@@ -222,7 +306,12 @@ watch(() => route.params.projectId, async (newId) => {
 
 // ==================== 初始化 ====================
 onMounted(async () => {
+  document.addEventListener('click', handleClickOutside)
   await loadProjects()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', handleClickOutside)
 })
 
 // ==================== 项目操作 ====================
@@ -605,6 +694,141 @@ const handleExport = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+}
+
+.empty-user-avatar-wrapper {
+  position: absolute;
+  top: 22px;
+  right: 30px;
+  z-index: 30;
+}
+
+.empty-user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  transition: transform 0.15s, box-shadow 0.15s;
+  box-shadow: 0 4px 12px rgba(98, 57, 246, 0.2);
+}
+
+.empty-user-avatar:hover {
+  transform: scale(1.08);
+  box-shadow: 0 6px 18px rgba(98, 57, 246, 0.3);
+}
+
+.empty-user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.empty-user-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.empty-user-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.empty-user-menu-avatar {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-user-menu-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-user-menu-name,
+.empty-user-menu-email {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.empty-user-menu-name {
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-user-menu-email {
+  color: #999;
+  font-size: 11px;
+}
+
+.empty-user-menu-divider {
+  height: 1px;
+  margin: 0 12px;
+  background: #f0f0f0;
+}
+
+.empty-user-menu-item {
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background: none;
+  color: #555;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.15s;
+}
+
+.empty-user-menu-item:hover {
+  background: #f8f8f8;
+}
+
+.empty-user-menu-item.logout {
+  color: #e74c3c;
+}
+
+.empty-user-menu-item.logout:hover {
+  background: #fef2f2;
+}
+
+.dropdown-enter-active,
+.dropdown-leave-active {
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.dropdown-enter-from,
+.dropdown-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.95);
 }
 
 .empty-state-inner {

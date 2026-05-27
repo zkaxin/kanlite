@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="fade">
-      <div v-if="visible" class="modal-backdrop-custom" @click.self="$emit('cancel')">
+      <div v-if="visible" class="modal-backdrop-custom" @click.self="requestCancel">
         <Transition name="scale-in">
           <div v-if="visible" class="confirm-modal" :class="type">
             <!-- 顶部装饰条 -->
@@ -20,7 +20,7 @@
 
             <!-- 按钮区 -->
             <div class="confirm-btns">
-              <button class="btn-cancel" @click="$emit('cancel')">
+              <button v-if="cancellable" class="btn-cancel" @click="$emit('cancel')">
                 <i class="bi bi-x-lg" style="font-size:11px;margin-right:4px;opacity:.6;"></i>取消
               </button>
               <button class="btn-confirm" :class="type" @click="$emit('confirm')">
@@ -43,10 +43,15 @@ const props = defineProps({
   title: { type: String, default: '确认操作' },
   message: { type: String, default: '此操作不可撤销，确定继续吗？' },
   confirmText: { type: String, default: '确定' },
-  type: { type: String, default: 'danger' } // danger | warning | info
+  type: { type: String, default: 'danger' }, // danger | warning | info
+  cancellable: { type: Boolean, default: true }
 })
 
-defineEmits(['confirm', 'cancel'])
+const emit = defineEmits(['confirm', 'cancel'])
+
+const requestCancel = () => {
+  if (props.cancellable) emit('cancel')
+}
 
 const iconClass = computed(() => {
   switch (props.type) {
