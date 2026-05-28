@@ -7,6 +7,24 @@
 
 ---
 
+## [1.1.6] - 2026-05-28
+
+### 新增
+
+- **悬浮扫码进群组件（ContactFloat）**：首页、关于、博客、知识库、版本更新五个公共页面右下角统一展示悬浮扫码入口，鼠标悬浮展示「KanLite 客户交流群」二维码卡片，支持 enter/leave 动画和移动端自适应。
+
+### 修复
+
+- **错误提示文案优化**：看板「加载项目失败，请确认后端服务已启动」改为按错误类型区分——401/403 认证过期提示「登录已过期，请重新登录」并自动跳转登录页，网络不通提示「无法连接服务器」，其他错误显示具体状态码。
+- **多 Tab 并发 refresh 竞争**：API 拦截器新增模块级 `_refreshLock` Promise 锁，同一 Tab 内多个请求同时 401 只触发一次 `refresh()`，其余请求等待同一 Promise，避免并发刷新导致认证失败。
+- **Cloudflare 代理 Cookie 失效**：后端 `isSecure()` 改为接收 `req` 参数并检测 `X-Forwarded-Proto: https` 头；新增 `getCookieOpts(req)` 工厂函数，HTTPS 下 `SameSite=None`（Cloudflare 代理必须），HTTP 下 `SameSite=Lax`；Express 新增 `trust proxy` 配置信任反向代理头。
+
+### 变更
+
+- **关于页文案**：「一名产品经理」更新为「Kanlite的产品经理」。
+
+---
+
 ## [1.1.5] - 2026-05-27
 
 ### 新增

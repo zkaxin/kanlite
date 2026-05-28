@@ -59,19 +59,29 @@ const USERS_DIR = join(DATA_DIR, 'users')
  * 判断是否应该使用 secure cookie
  * 真正的 HTTPS 环境才设 secure，避免本地 http 开发时 cookie 无法写入
  */
-function isSecure() {
-  // 显式配置了 HTTPS 环境变量
+function isSecure(req) {
+  // 1. 显式环境变量
   if (process.env.HTTPS === 'true' || process.env.PROTOCOL === 'https') return true
+  // 2. Cloudflare / Nginx 反向代理透传的真实协议头
+  if (req && req.headers?.['x-forwarded-proto'] === 'https') return true
   return false
 }
 
-/** 统一的 refresh_token cookie 选项 */
-const COOKIE_OPTS = {
-  httpOnly: true,
-  secure: isSecure(),
-  sameSite: isSecure() ? 'strict' : 'lax',
-  maxAge: 30 * 24 * 3600 * 1000  // 30天
+/** 统一的 refresh_token cookie 选项（工厂函数，接受 req 以判断是否 HTTPS） */
+function getCookieOpts(req) {
+  const secure = isSecure(req)
+  return {
+    httpOnly: true,
+    secure,
+    // SameSite=None 在 Cloudflare 代理下必须配合 Secure=true 才能跨层传递
+    // SameSite=Lax 在纯 HTTP 或直连时使用，更安全
+    sameSite: secure ? 'none' : 'lax',
+    maxAge: 30 * 24 * 3600 * 1000  // 30天
+  }
 }
+
+/** 向后兼容：非 req 场景（如启动时的 COOKIE_OPTS 引用）保留原始静态对象 */
+const COOKIE_OPTS = getCookieOpts(null)
 
 // ==================== ID 生成工具 ====================
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
@@ -129,6 +139,8 @@ function getAnalyticsUserId(req) {
 console.log(`🚀 KanLite 后端服务 (一人一库) 运行在 http://localhost:${PORT}`)
 
 // ==================== 中间件 ====================
+// 信任 Cloudflare / Nginx 反向代理的 X-Forwarded-* 头
+app.set('trust proxy', 1)
 app.use(cors())
 app.use(express.json())
 app.use(cookieParser())
@@ -528,7 +540,7 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     const refreshToken = storeRefreshToken(userId)
 
     // 设置 httpOnly cookie
-    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
+    res.cookie('refresh_token', refreshToken, getCookieOpts(req))
 
     res.json({
       success: true,
@@ -595,7 +607,7 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
     const accessToken = signAccessToken(userData)
     const refreshToken = storeRefreshToken(user.id)
 
-    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
+    res.cookie('refresh_token', refreshToken, getCookieOpts(req))
 
     res.json({
       success: true,
@@ -794,7 +806,7 @@ app.get('/auth/google/callback',
     const refreshToken = storeRefreshToken(user.id)
 
     // 设置 httpOnly cookie
-    res.cookie('refresh_token', refreshToken, COOKIE_OPTS)
+    res.cookie('refresh_token', refreshToken, getCookieOpts(req))
 
     // 构建回调参数
     const callbackData = {

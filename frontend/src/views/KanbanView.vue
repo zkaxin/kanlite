@@ -331,7 +331,21 @@ const loadProjects = async () => {
       }
     }
   } catch (e) {
-    toast.value?.show('加载项目失败，请确认后端服务已启动', 'error')
+    const status = e?.response?.status
+    if (status === 401 || status === 403) {
+      // 认证失败：给用户一秒看提示后跳转登录页
+      toast.value?.show('登录已过期，请重新登录', 'error')
+      setTimeout(() => {
+        const authStore = useAuthStore()
+        authStore.clearAuth()
+        router.replace({ path: '/login', query: { redirect: route.fullPath } })
+      }, 1200)
+    } else if (!e?.response) {
+      // 网络层完全无响应（后端未启动 / 断网）
+      toast.value?.show('无法连接服务器，请确认后端服务已启动', 'error')
+    } else {
+      toast.value?.show(`加载项目失败（${status ?? '未知错误'}）`, 'error')
+    }
   } finally {
     projectsLoading.value = false
   }

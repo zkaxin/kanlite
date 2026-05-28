@@ -67,6 +67,7 @@
       </div>
     </main>
     <PublicFooter />
+    <ContactFloat />
   </div>
 </template>
 
@@ -75,6 +76,7 @@ import { computed, ref } from 'vue'
 import { changelogVersions } from '../data/changelog.js'
 import PublicNav from '../components/PublicNav.vue'
 import PublicFooter from '../components/PublicFooter.vue'
+import ContactFloat from '../components/ContactFloat.vue'
 const pageSize = 10
 const currentPage = ref(1)
 

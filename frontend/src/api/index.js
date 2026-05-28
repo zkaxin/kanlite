@@ -37,25 +37,33 @@ http.interceptors.response.use(
       return Promise.reject(err)
     }
 
-    // 避免死循环
+    // 避免死循环（已 retry 过的请求不再重试）
     if (err.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true
 
       try {
         const authStore = await getAuthStore()
-        // 如果 restoreSession 正在进行中（页面刷新后首次），等待它完成而不是另发 refresh
+
+        // 如果 restoreSession 正在进行中（页面刷新后首次），等待它完成
         if (authStore._restorePromise) {
           await authStore._restorePromise
         } else {
-          // 正常使用中的 token 过期，执行 refresh
-          await authStore.refresh()
+          // 用模块级 refresh 锁：同一 Tab 多个并发 401 只 refresh 一次
+          if (!_refreshLock) {
+            _refreshLock = authStore.refresh().finally(() => { _refreshLock = null })
+          }
+          await _refreshLock
         }
-        // 重试原请求
+
+        // 重试原请求（token 已被 refresh 更新）
         originalRequest.headers.Authorization = `Bearer ${authStore.token}`
+        if (authStore.dbKey) {
+          originalRequest.headers['X-DB-Key'] = authStore.dbKey
+        }
         return http(originalRequest)
       } catch (refreshErr) {
-        // 升级提醒由顶层确认弹窗处理，用户确认后再退出登录。
         const authStore = await getAuthStore()
+        // 升级提醒由顶层确认弹窗处理，用户确认后再退出登录
         if (authStore.upgradeLoginRequired) {
           return Promise.reject(refreshErr)
         }
@@ -80,6 +88,9 @@ async function getAuthStore() {
   }
   return _authStore
 }
+
+// 模块级 refresh 锁：同一 Tab 内多个并发 401 只触发一次 refresh
+let _refreshLock = null
 
 // 从 sessionStorage 同步读取 token（避免循环依赖）
 function getTokenFromStore() {

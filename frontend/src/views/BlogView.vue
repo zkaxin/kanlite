@@ -72,6 +72,7 @@
       </article>
     </main>
     <PublicFooter />
+    <ContactFloat />
   </div>
 </template>
 
@@ -81,6 +82,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { blogPosts, markdownToHtml } from '../data/blog.js'
 import PublicNav from '../components/PublicNav.vue'
 import PublicFooter from '../components/PublicFooter.vue'
+import ContactFloat from '../components/ContactFloat.vue'
 
 const route = useRoute()
 const router = useRouter()

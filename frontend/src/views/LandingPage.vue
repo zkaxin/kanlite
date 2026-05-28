@@ -74,6 +74,9 @@
       <LandingV3 v-else-if="currentVersion === 'v3'" key="v3" />
       <LandingV4 v-else-if="currentVersion === 'v4'" key="v4" @go-kanban="goKanban" />
     </transition>
+
+    <!-- 悬浮客服交流群入口 -->
+    <ContactFloat />
   </div>
 </template>
 
@@ -84,6 +87,7 @@ import LandingV1 from '../components/LandingV1.vue'
 import LandingV2 from '../components/LandingV2.vue'
 import LandingV3 from '../components/LandingV3.vue'
 import LandingV4 from '../components/LandingV4.vue'
+import ContactFloat from '../components/ContactFloat.vue'
 
 const router = useRouter()
 
@@ -438,7 +442,6 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-/* ==================== 响应式 ==================== */
 @media (max-width: 768px) {
   .nav-inner {
     padding: 0 16px;

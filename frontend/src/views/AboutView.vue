@@ -11,7 +11,7 @@
         </header>
 
         <div class="about-content">
-          <p>我是阿信，一名产品经理，不管是项目管理还是个人事务，我都习惯用看板工具。它可以让我不用费脑子记很多信息，只把注意力放在当下最要紧的事情上面。</p>
+          <p>我是阿信，Kanlite的产品经理，不管是项目管理还是个人事务，我都习惯用看板工具。它可以让我不用费脑子记很多信息，只把注意力放在当下最要紧的事情上面。</p>
 
           <p>管理的核心不是控制，而是提高效率本身，管理的目标是去掉管理，最大限度降低摩擦。</p>
 
@@ -49,12 +49,14 @@
     </main>
 
     <PublicFooter />
+    <ContactFloat />
   </div>
 </template>
 
 <script setup>
 import PublicFooter from '../components/PublicFooter.vue'
 import PublicNav from '../components/PublicNav.vue'
+import ContactFloat from '../components/ContactFloat.vue'
 </script>
 
 <style scoped>
