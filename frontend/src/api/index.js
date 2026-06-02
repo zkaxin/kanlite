@@ -96,6 +96,13 @@ function getTokenFromStore() {
 
 // ==================== API 接口封装（保持原有接口名不变）====================
 
+// 看板首屏聚合接口
+export const kanbanApi = {
+  bootstrap: (projectId) => http.get('/kanban/bootstrap', {
+    params: projectId ? { project_id: projectId } : {}
+  })
+}
+
 // 项目接口
 export const projectApi = {
   getAll: () => http.get('/projects'),

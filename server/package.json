@@ -1,6 +1,6 @@
 {
   "name": "axin-kanban-server",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "KanLite - 后端服务",
   "type": "module",
   "main": "index.js",

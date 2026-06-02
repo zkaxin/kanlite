@@ -411,9 +411,18 @@ const getTaskCommentCount = (userDb, taskId) => {
 }
 
 function attachCommentCounts(userDb, tasks) {
+  if (!tasks.length) return tasks
+  const placeholders = tasks.map(() => '?').join(',')
+  const counts = userDb.prepare(`
+    SELECT task_id, COUNT(*) as cnt
+    FROM comments
+    WHERE task_id IN (${placeholders})
+    GROUP BY task_id
+  `).all(...tasks.map(t => t.id))
+  const countMap = new Map(counts.map(row => [row.task_id, row.cnt]))
   return tasks.map(t => ({
     ...t,
-    comment_count: getTaskCommentCount(userDb, t.id)
+    comment_count: countMap.get(t.id) || 0
   }))
 }
 
@@ -1248,6 +1257,66 @@ app.put('/api/user/password', (req, res) => {
 })
 
 // ==================== 项目接口（一人一库：去掉 WHERE creator_id，库即用户）====================
+
+// GET /api/kanban/bootstrap — 看板首屏聚合数据，减少公网串行请求
+app.get('/api/kanban/bootstrap', (req, res) => {
+  const requestedProjectId = req.query.project_id ? String(req.query.project_id) : null
+  const projects = req.userDb.prepare('SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC').all()
+  const parsedProjects = projects.map(p => ({ ...p, columns: JSON.parse(p.columns || '[]') }))
+
+  if (!parsedProjects.length) {
+    return res.json({
+      success: true,
+      data: {
+        projects: [],
+        currentProjectId: null,
+        sprints: [],
+        selectedSprintId: null,
+        selectedYear: new Date().getFullYear(),
+        tasks: [],
+        columns: []
+      }
+    })
+  }
+
+  const hasRequestedProject = requestedProjectId && parsedProjects.some(p => p.id === requestedProjectId)
+  const currentProjectId = hasRequestedProject ? requestedProjectId : parsedProjects[0].id
+
+  const sprints = req.userDb.prepare(
+    'SELECT * FROM sprints WHERE project_id = ? ORDER BY end_date DESC'
+  ).all(currentProjectId).map(parseSprint)
+
+  const selectedSprint = sprints[0] || null
+  const selectedSprintId = selectedSprint?.id || null
+  const selectedYear = selectedSprint?.end_date
+    ? new Date(selectedSprint.end_date).getFullYear()
+    : new Date().getFullYear()
+
+  const tasks = selectedSprintId
+    ? attachCommentCounts(req.userDb, req.userDb.prepare(`
+        SELECT * FROM tasks
+        WHERE sprint_id = ? AND parent_card_id IS NULL
+        ORDER BY sort_order ASC, created_at ASC
+      `).all(selectedSprintId))
+    : []
+
+  const columns = selectedSprint?.columns?.length
+    ? [...selectedSprint.columns].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    : []
+
+  res.json({
+    success: true,
+    data: {
+      projects: parsedProjects,
+      currentProjectId,
+      sprints,
+      selectedSprintId,
+      selectedYear,
+      tasks,
+      columns
+    }
+  })
+})
 
 // GET /api/projects — 返回用户库中所有项目（库即用户，无需过滤）
 app.get('/api/projects', (req, res) => {

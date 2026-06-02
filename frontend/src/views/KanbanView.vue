@@ -153,7 +153,7 @@ import TaskModal from '../components/TaskModal.vue'
 import ProjectModal from '../components/ProjectModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import Toast from '../components/Toast.vue'
-import { projectApi, taskApi, exportData, sprintApi, commentApi } from '../api'
+import { kanbanApi, projectApi, taskApi, exportData, sprintApi, commentApi } from '../api'
 import { useAuthStore } from '../stores/auth.js'
 import { isAdminEmail } from '../utils/admin.js'
 import { clearLastKanbanProjectId, setLastKanbanProjectId } from '../utils/lastKanbanProject.js'
@@ -315,20 +315,28 @@ onBeforeUnmount(() => {
 })
 
 // ==================== 项目操作 ====================
+const applyBootstrapData = (payload) => {
+  projects.value = payload.projects || []
+  allSprints.value = payload.sprints || []
+  tasks.value = payload.tasks || []
+  currentProjectId.value = payload.currentProjectId || null
+  selectedSprintId.value = payload.selectedSprintId || null
+  selectedYear.value = payload.selectedYear || new Date().getFullYear()
+  if (currentProjectId.value) {
+    setLastKanbanProjectId(currentProjectId.value)
+  } else {
+    clearLastKanbanProjectId()
+  }
+}
+
 const loadProjects = async () => {
   projectsLoading.value = true
   try {
-    const { data } = await projectApi.getAll()
-    projects.value = data.data
-    if (data.data.length > 0 && !currentProjectId.value) {
-      // 优先从路由参数恢复项目
-      const routeId = route.params.projectId || null
-      const hasRouteProject = routeId && data.data.find(p => p.id === routeId)
-      const targetId = hasRouteProject ? routeId : data.data[0].id
-      await selectProject(targetId, true)
-      if (!hasRouteProject) {
-        router.replace({ name: 'Kanban', params: { projectId: targetId } })
-      }
+    const routeId = route.params.projectId || null
+    const { data } = await kanbanApi.bootstrap(routeId)
+    applyBootstrapData(data.data)
+    if (currentProjectId.value && routeId !== currentProjectId.value) {
+      router.replace({ name: 'Kanban', params: { projectId: currentProjectId.value } })
     }
   } catch (e) {
     const status = e?.response?.status
@@ -359,11 +367,11 @@ const selectProject = async (id, isInit = false) => {
   if (!isInit) {
     router.replace({ name: 'Kanban', params: { projectId: id } })
   }
-  // 加载该项目 Sprint（内部会自动选中最新）
-  await loadSprints(id)
-  // 加载当前 Sprint 的任务
-  if (selectedSprintId.value) {
-    await loadTasksBySprint(selectedSprintId.value)
+  try {
+    const { data } = await kanbanApi.bootstrap(id)
+    applyBootstrapData(data.data)
+  } catch {
+    toast.value?.show('加载项目失败', 'error')
   }
 }
 
