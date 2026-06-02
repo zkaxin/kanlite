@@ -56,7 +56,7 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: null,       // access_token（内存，页面刷新丢失）
     user: null,        // 当前用户信息 { id, email, display_name }
-    dbKey: null,       // 用户数据库解密密钥（仅存内存 + sessionStorage）
+    dbKey: null,       // 旧版本兼容字段；新版本不再让浏览器持有用户库密钥
     upgradeLoginRequired: false, // 用户库发布升级后，旧会话需重新登录
     initialized: false,   // 是否已尝试从 /auth/me 恢复会话
     _restorePromise: null // 缓存恢复会话的 promise，防止并发重复调用
@@ -110,11 +110,11 @@ export const useAuthStore = defineStore('auth', {
     },
 
     /**
-     * 单独设置 db_key（登录后派生完成时调用）
+     * 旧版本兼容：新版本不再保存 db_key。
      */
-    setDbKey(dbKey) {
-      this.dbKey = dbKey
-      try { sessionStorage.setItem('kanlite_db_key', dbKey) } catch {}
+    setDbKey() {
+      this.dbKey = null
+      try { sessionStorage.removeItem('kanlite_db_key') } catch {}
     },
 
     /**
@@ -159,18 +159,11 @@ export const useAuthStore = defineStore('auth', {
         if (payload.success && payload.data) {
           this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
 
-          // 恢复 dbKey：优先从 sessionStorage 取（email 用户，dbKey 存在 sessionStorage）
-          const storedDbKey = (() => { try { return sessionStorage.getItem('kanlite_db_key') } catch { return null } })()
-          if (storedDbKey) {
-            this.dbKey = storedDbKey
-          } else if (payload.data.db_key_server) {
-            // OAuth 用户：服务端返回 db_key_server
-            this.setDbKey(payload.data.db_key_server)
-          }
+          this.setDbKey()
         }
         return !!payload.success
       } catch (err) {
-        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED' || err.response?.data?.code === 'DB_KEY_MIGRATION_REQUIRED') {
           this.upgradeLoginRequired = true
         } else {
           this.clearAuth()
@@ -190,7 +183,7 @@ export const useAuthStore = defineStore('auth', {
           this.setAuth(payload.data.accessToken || payload.data.access_token, payload.data.user)
         }
       } catch (err) {
-        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+        if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED' || err.response?.data?.code === 'DB_KEY_MIGRATION_REQUIRED') {
           this.upgradeLoginRequired = true
         } else {
           this.clearAuth()

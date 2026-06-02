@@ -71,3 +71,23 @@ export function decryptDbKey(encrypted, protectKey) {
   const plain = Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64')), decipher.final()])
   return plain.toString('utf8')
 }
+
+/**
+ * 服务端托管用户库密钥的保护密钥。
+ * 生产环境建议单独配置 MASTER_KEY/DB_MASTER_KEY；本地开发允许回退到 JWT_SECRET。
+ */
+export function getManagedDbKeyProtectKey() {
+  const material = process.env.MASTER_KEY || process.env.DB_MASTER_KEY || process.env.JWT_SECRET
+  if (!material) {
+    throw new Error('缺少 MASTER_KEY/DB_MASTER_KEY，无法保护用户数据库密钥')
+  }
+  return crypto.createHash('sha256').update(`kanlite-managed-db-key:${material}`).digest('hex')
+}
+
+export function encryptManagedDbKey(dbKey) {
+  return encryptDbKey(dbKey, getManagedDbKeyProtectKey())
+}
+
+export function decryptManagedDbKey(encrypted) {
+  return decryptDbKey(encrypted, getManagedDbKeyProtectKey())
+}

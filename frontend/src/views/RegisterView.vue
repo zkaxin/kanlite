@@ -103,8 +103,6 @@
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
-import http from '../api/index.js'
-import OAuthButton from '../components/OAuthButton.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -205,13 +203,7 @@ async function handleVerify() {
   loading.value = true
 
   try {
-    const result = await auth.verifyEmail(email.value, password.value, code.value)
-
-    // 注册成功后派生 db_key（服务端返回 db_key_salt）
-    if (result.db_key_salt) {
-      const dbKey = await deriveDbKey(password.value, result.db_key_salt)
-      auth.setDbKey(dbKey)
-    }
+    await auth.verifyEmail(email.value, password.value, code.value)
 
     router.push('/kanban')
   } catch (err) {
@@ -221,35 +213,6 @@ async function handleVerify() {
   }
   }
 
-/** hex 字符串 → Uint8Array（与服务端 Buffer.from(salt, 'hex') 对齐） */
-function hexToBytes(hex) {
-  const bytes = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < hex.length; i += 2) {
-    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16)
-  }
-  return bytes
-}
-
-/** 派生新旧两版 db_key（逗号分隔），向后兼容老用户数据库 */
-async function deriveDbKey(password, salt) {
-  const enc = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
-  )
-  // v1.0.2+ 新密钥（hex 解码 salt）
-  const newBits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: hexToBytes(salt), iterations: 10000, hash: 'SHA-256' },
-    keyMaterial, 256
-  )
-  const newKey = Array.from(new Uint8Array(newBits)).map(b => b.toString(16).padStart(2, '0')).join('')
-  // 旧密钥（UTF-8 编码 salt，向后兼容老用户）
-  const oldBits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
-    keyMaterial, 256
-  )
-  const oldKey = Array.from(new Uint8Array(oldBits)).map(b => b.toString(16).padStart(2, '0')).join('')
-  return `${newKey},${oldKey}`
-}
 </script>
 
 <style scoped>

@@ -22,7 +22,11 @@ import {
   initNewUserDb,
   evictUserCache,
   rekeyUserDb,
-  upgradeUserDbAfterLogin
+  upgradeUserDbAfterLogin,
+  adoptServerManagedDbKey,
+  ensureManagedUserDbKey,
+  migrateUserDbToManagedKey,
+  setManagedUserDbKey
 } from './db-factory.js'
 
 // 导入密钥工具函数
@@ -50,7 +54,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
-const PORT = 3001
+const PORT = Number(process.env.PORT || 3001)
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, 'data')
 const USERS_DIR = join(DATA_DIR, 'users')
 
@@ -217,15 +221,8 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
           WHERE id = ?
         `).run(avatarUrl, new Date().toISOString(), user.id)
 
-        // 确保已有 db_key_server（旧 OAuth 用户可能没有）
-        if (!user.db_key_server) {
-          const serverKey = generateDbKey()
-          db.prepare('UPDATE users SET db_key_server = ? WHERE id = ?').run(serverKey, user.id)
-          user.db_key_server = serverKey
-        }
-
-        user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
-        upgradeUserDbAfterLogin(user.id, user.db_key_server)
+        ensureGoogleUserManagedKey(user)
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
         return done(null, user)
       }
 
@@ -240,32 +237,26 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
           WHERE id = ?
         `).run(googleId, avatarUrl, new Date().toISOString(), user.id)
 
-        // 确保已有 db_key_server
-        if (!user.db_key_server) {
-          const serverKey = generateDbKey()
-          db.prepare('UPDATE users SET db_key_server = ? WHERE id = ?').run(serverKey, user.id)
-          user.db_key_server = serverKey
-        }
-
-        user = db.prepare('SELECT id, email, display_name, avatar_url, provider, db_key_server FROM users WHERE id = ?').get(user.id)
-        upgradeUserDbAfterLogin(user.id, user.db_key_server)
+        ensureGoogleUserManagedKey(user)
+        user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(user.id)
         return done(null, user)
       }
 
       // 全新用户，创建
       const userId = genId()
       const now = new Date().toISOString()
-      const serverDbKey = generateDbKey()  // OAuth 用户的 db_key
+      const serverDbKey = generateDbKey()
 
       db.prepare(`
-        INSERT INTO users (id, email, display_name, avatar_url, provider, google_id, email_verified, created_at, db_key_server)
-        VALUES (?, ?, ?, ?, 'google', ?, 1, ?, ?)
-      `).run(userId, email, displayName, avatarUrl, googleId, now, serverDbKey)
+        INSERT INTO users (id, email, display_name, avatar_url, provider, google_id, email_verified, created_at)
+        VALUES (?, ?, ?, ?, 'google', ?, 1, ?)
+      `).run(userId, email, displayName, avatarUrl, googleId, now)
+      setManagedUserDbKey(userId, serverDbKey)
 
       // 初始化用户库，OAuth 用户直接用加密库创建。项目由用户进入看板后手动创建。
       initNewUserDb(userId, serverDbKey)
 
-      user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google', db_key_server: serverDbKey }
+      user = { id: userId, email, display_name: displayName, avatar_url: avatarUrl, provider: 'google' }
       return done(null, user)
     } catch (err) {
       return done(err, null)
@@ -304,6 +295,43 @@ function unprotectDbKey(encrypted) {
 
 function deriveLegacyKey(password, salt) {
   return crypto.pbkdf2Sync(password, Buffer.from(salt, 'utf8'), 10000, 32, 'sha256').toString('hex')
+}
+
+function migrateEmailUserToServerManagedKey(user, password) {
+  if (user.encrypted_user_db_key) {
+    upgradeUserDbAfterLogin(user.id)
+    return
+  }
+
+  let legacyKeys = null
+  if (user.db_key_recovery) {
+    legacyKeys = unprotectDbKey(user.db_key_recovery)
+  } else {
+    let dbKeySalt = user.db_key_salt
+    if (!dbKeySalt) {
+      dbKeySalt = generateSalt()
+      getGlobalDb().prepare('UPDATE users SET db_key_salt = ? WHERE id = ?').run(dbKeySalt, user.id)
+    }
+    legacyKeys = `${deriveKey(password, dbKeySalt)},${deriveLegacyKey(password, dbKeySalt)}`
+  }
+
+  migrateUserDbToManagedKey(user.id, legacyKeys)
+}
+
+function ensureGoogleUserManagedKey(user) {
+  if (user.encrypted_user_db_key) {
+    upgradeUserDbAfterLogin(user.id)
+    return
+  }
+
+  if (user.db_key_server) {
+    adoptServerManagedDbKey(user.id, user.db_key_server)
+    upgradeUserDbAfterLogin(user.id)
+    return
+  }
+
+  const dbKey = ensureManagedUserDbKey(user.id)
+  upgradeUserDbAfterLogin(user.id, dbKey)
 }
 
 // 发送前检查：同一邮箱是否刚发过（第二层防护）
@@ -516,18 +544,14 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
     const now = new Date().toISOString()
     const passwordHash = await bcrypt.hash(password, 10)
 
-    // 生成 db_key_salt（用于前端 PBKDF2 派生 db_key）
-    const dbKeySalt = generateSalt()
-
     // 初始化用户库。新账号不自动创建项目，由用户进入看板后手动创建。
-    // 用原始密码派生 db_key，直接创建加密库（前后端 PBKDF2 对称）
-    const initialDbKey = deriveKey(password, dbKeySalt)
-    const dbKeyRecovery = protectDbKey(initialDbKey)
+    const initialDbKey = generateDbKey()
 
     globalDb.prepare(`
-      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at, db_key_salt, db_key_recovery)
-      VALUES (?, ?, ?, ?, 'email', 1, ?, ?, ?)
-    `).run(userId, email, passwordHash, email.split('@')[0], now, dbKeySalt, dbKeyRecovery)
+      INSERT INTO users (id, email, password_hash, display_name, provider, email_verified, created_at)
+      VALUES (?, ?, ?, ?, 'email', 1, ?)
+    `).run(userId, email, passwordHash, email.split('@')[0], now)
+    setManagedUserDbKey(userId, initialDbKey)
 
     // 标记验证码已用
     globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
@@ -544,7 +568,7 @@ app.post('/auth/verify-email', createRateLimitMiddleware(authLimiter), async (re
 
     res.json({
       success: true,
-      data: { access_token: accessToken, user, db_key_salt: dbKeySalt }
+      data: { access_token: accessToken, user }
     })
   } catch (err) {
     res.status(400).json({ success: false, error: err.message })
@@ -576,31 +600,7 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
       return res.status(403).json({ success: false, error: '请先完成邮箱验证' })
     }
 
-    // 旧用户自动补齐 db_key_salt（用户首次登录时生成，后续请求触发自动加密迁移）
-    let dbKeySalt = user.db_key_salt
-    if (!dbKeySalt) {
-      dbKeySalt = generateSalt()
-      globalDb.prepare('UPDATE users SET db_key_salt = ? WHERE id = ?').run(dbKeySalt, user.id)
-      console.log(`[login] 为用户 ${email} 生成 db_key_salt，下次 API 请求时将自动加密数据库`)
-    }
-    if (!user.db_key_recovery && dbKeySalt) {
-      const currentDbKey = deriveKey(password, dbKeySalt)
-      const legacyDbKey = deriveLegacyKey(password, dbKeySalt)
-      try {
-        const dbForRecovery = getUserDb(user.id, `${currentDbKey},${legacyDbKey}`)
-        const workingDbKey = dbForRecovery._kanliteDbKey || currentDbKey
-        try { dbForRecovery.close() } catch {}
-        evictUserCache(user.id)
-        globalDb.prepare('UPDATE users SET db_key_recovery = ? WHERE id = ?').run(protectDbKey(workingDbKey), user.id)
-        console.log(`[login] 为用户 ${email} 补齐密码找回恢复密钥`)
-      } catch (err) {
-        evictUserCache(user.id)
-        console.warn(`[login] 用户 ${email} 恢复密钥补齐失败: ${err.message}`)
-      }
-    }
-
-    const loginDbKeys = `${deriveKey(password, dbKeySalt)},${deriveLegacyKey(password, dbKeySalt)}`
-    upgradeUserDbAfterLogin(user.id, loginDbKeys)
+    migrateEmailUserToServerManagedKey(user, password)
 
     // 签发 token
     const userData = { id: user.id, email: user.email, display_name: user.display_name, avatar_url: user.avatar_url }
@@ -613,8 +613,7 @@ app.post('/auth/login', createRateLimitMiddleware(authLimiter), async (req, res)
       success: true,
       data: {
         access_token: accessToken,
-        user: userData,
-        db_key_salt: dbKeySalt
+        user: userData
       }
     })
   } catch (err) {
@@ -671,7 +670,7 @@ app.post('/auth/reset-password', createRateLimitMiddleware(authLimiter), async (
     }
 
     const user = globalDb.prepare(`
-      SELECT id, email, provider, db_key_salt, db_key_recovery
+      SELECT id, email, provider, db_key_salt, db_key_recovery, encrypted_user_db_key
       FROM users
       WHERE email = ?
     `).get(email)
@@ -706,38 +705,33 @@ app.post('/auth/reset-password', createRateLimitMiddleware(authLimiter), async (
     }
 
     const newHash = bcrypt.hashSync(new_password, 10)
-    const newSalt = generateSalt()
-    const newDbKey = deriveKey(new_password, newSalt)
     const userDbPath = join(USERS_DIR, `u_${user.id}.db`)
 
-    if (existsSync(userDbPath)) {
-      if (user.db_key_recovery) {
-        const oldDbKey = unprotectDbKey(user.db_key_recovery)
-        rekeyUserDb(user.id, oldDbKey, newDbKey)
-      } else {
-        evictUserCache(user.id)
-        try {
-          const migratedDb = getUserDb(user.id, newDbKey)
-          try { migratedDb.close() } catch {}
-          evictUserCache(user.id)
-        } catch {
-          evictUserCache(user.id)
-          return res.status(400).json({
-            success: false,
-            error: '该账号是早期安全版本创建的账号，暂不支持自助找回，请联系管理员协助恢复'
-          })
-        }
+    if (!user.encrypted_user_db_key) {
+      if (existsSync(userDbPath) && !user.db_key_recovery) {
+        return res.status(400).json({
+          success: false,
+          error: '该账号是早期安全版本创建的账号，暂不支持自助找回，请联系管理员协助恢复'
+        })
       }
-    } else {
-      initNewUserDb(user.id, newDbKey)
+
+      const managedDbKey = generateDbKey()
+      if (!existsSync(userDbPath)) {
+        setManagedUserDbKey(user.id, managedDbKey)
+        initNewUserDb(user.id, managedDbKey)
+      } else {
+        rekeyUserDb(user.id, unprotectDbKey(user.db_key_recovery), managedDbKey)
+        setManagedUserDbKey(user.id, managedDbKey)
+        upgradeUserDbAfterLogin(user.id)
+      }
     }
 
     const saveReset = globalDb.transaction(() => {
       globalDb.prepare(`
         UPDATE users
-        SET password_hash = ?, db_key_salt = ?, db_key_recovery = ?, updated_at = ?
+        SET password_hash = ?, updated_at = ?
         WHERE id = ?
-      `).run(newHash, newSalt, protectDbKey(newDbKey), new Date().toISOString(), user.id)
+      `).run(newHash, new Date().toISOString(), user.id)
       globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
       globalDb.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(user.id)
     })
@@ -758,7 +752,7 @@ app.post('/auth/refresh', createRateLimitMiddleware(authLimiter), (req, res) => 
     const result = verifyRefreshToken(token)
     res.json({ success: true, data: result })
   } catch (err) {
-    if (err.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+    if (err.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED' || err.code === 'DB_KEY_MIGRATION_REQUIRED') {
       return res.status(409).json({
         success: false,
         error: err.message,
@@ -811,8 +805,7 @@ app.get('/auth/google/callback',
     // 构建回调参数
     const callbackData = {
       access_token: accessToken,
-      user: userData,
-      db_key_server: user.db_key_server
+      user: userData
     }
 
     // 重定向到前端 OAuth 回调页面
@@ -1235,47 +1228,22 @@ app.put('/api/user/password', (req, res) => {
     return res.status(400).json({ success: false, message: `验证码错误，还剩 ${remaining} 次机会` })
   }
 
-  // 验证成功后，先完成用户库密钥迁移/rekey，再落全局密码与 salt。
-  // 这样可避免“登录密码已变更，但业务库仍用旧密钥或迁移失败”的半完成状态。
   const newHash = bcrypt.hashSync(new_password, 10)
-  const newSalt = generateSalt()
-  const newDbKey = deriveKey(new_password, newSalt)
-
-  // 检测当前数据库是否已加密（有 db_key_salt 说明是加密库）
-  const currentUser = req.globalDb.prepare('SELECT db_key_salt FROM users WHERE id = ?').get(req.userId)
-
-  if (currentUser.db_key_salt) {
-    // 已加密的数据库 → 需要 rekey
-    // SQLCipher 不支持在 WAL 模式下 rekey，因此通过 rekeyUserDb 处理：
-    // 关闭连接 → DELETE mode → rekey → WAL mode
-    const oldDbKey = req.userDbKey || null
-    if (!oldDbKey) {
-      return res.status(400).json({ success: false, message: '缺少数据库密钥，请重新登录后再试' })
-    }
-    rekeyUserDb(req.userId, oldDbKey, newDbKey)
-  } else {
-    // 旧明文用户库：立即迁移为加密库，成功后再写入 db_key_salt。
-    evictUserCache(req.userId)
-    const migratedDb = getUserDb(req.userId, newDbKey)
-    try { migratedDb.close() } catch {}
-    evictUserCache(req.userId)
-  }
 
   const savePasswordChange = req.globalDb.transaction(() => {
-    req.globalDb.prepare('UPDATE users SET password_hash = ?, db_key_salt = ?, db_key_recovery = ?, updated_at = ? WHERE id = ?').run(
-      newHash, newSalt, protectDbKey(newDbKey), new Date().toISOString(), req.userId
+    req.globalDb.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+      newHash, new Date().toISOString(), req.userId
     )
     req.globalDb.prepare('UPDATE email_verify_codes SET used = 1 WHERE id = ?').run(record.id)
+    req.globalDb.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(req.userId)
   })
   savePasswordChange()
 
-  // rekeyUserDb 内部已清除缓存，这里再调用一次确保干净
   evictUserCache(req.userId)
 
   res.json({
     success: true,
-    message: '密码修改成功',
-    data: { db_key_salt: newSalt }  // 前端需要用新 salt 重新派生 db_key
+    message: '密码修改成功，请使用新密码重新登录'
   })
 })
 

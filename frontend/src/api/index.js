@@ -13,15 +13,11 @@ export const authHttp = axios.create({
   withCredentials: true  // 携带 cookie（refresh_token）
 })
 
-// 请求拦截器：自动携带 Bearer token + X-DB-Key
+// 请求拦截器：自动携带 Bearer token
 http.interceptors.request.use(cfg => {
   const token = getTokenFromStore()
   if (token) {
     cfg.headers.Authorization = `Bearer ${token}`
-  }
-  const dbKey = getDbKeyFromStore()
-  if (dbKey) {
-    cfg.headers['X-DB-Key'] = dbKey
   }
   return cfg
 })
@@ -31,7 +27,7 @@ http.interceptors.response.use(
   res => res,
   async err => {
     const originalRequest = err.config
-    if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED') {
+    if (err.response?.data?.code === 'USER_DB_UPGRADE_LOGIN_REQUIRED' || err.response?.data?.code === 'DB_KEY_MIGRATION_REQUIRED') {
       const authStore = await getAuthStore()
       authStore.upgradeLoginRequired = true
       return Promise.reject(err)
@@ -57,9 +53,6 @@ http.interceptors.response.use(
 
         // 重试原请求（token 已被 refresh 更新）
         originalRequest.headers.Authorization = `Bearer ${authStore.token}`
-        if (authStore.dbKey) {
-          originalRequest.headers['X-DB-Key'] = authStore.dbKey
-        }
         return http(originalRequest)
       } catch (refreshErr) {
         const authStore = await getAuthStore()
@@ -96,15 +89,6 @@ let _refreshLock = null
 function getTokenFromStore() {
   try {
     return sessionStorage.getItem('kanlite_token')
-  } catch {
-    return null
-  }
-}
-
-// 从 sessionStorage 同步读取 db_key（避免循环依赖）
-function getDbKeyFromStore() {
-  try {
-    return sessionStorage.getItem('kanlite_db_key')
   } catch {
     return null
   }

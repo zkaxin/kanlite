@@ -154,54 +154,14 @@ const forgot = ref({
   confirmPassword: ''
 })
 
-/** hex 字符串 → Uint8Array（与服务端 Buffer.from(salt, 'hex') 对齐） */
-function hexToBytes(hex) {
-  const bytes = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < hex.length; i += 2) {
-    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16)
-  }
-  return bytes
-}
-
-/** 派生新旧两版 db_key（逗号分隔），向后兼容老用户数据库 */
-async function deriveDbKey(password, salt) {
-  const enc = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']
-  )
-  // v1.0.2+ 新密钥（hex 解码 salt，与服务端 Buffer.from(salt,'hex') 一致）
-  const newBits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: hexToBytes(salt), iterations: 10000, hash: 'SHA-256' },
-    keyMaterial, 256
-  )
-  const newKey = Array.from(new Uint8Array(newBits)).map(b => b.toString(16).padStart(2, '0')).join('')
-  // 旧密钥（UTF-8 编码 salt，向后兼容 v1.0.1 之前的老用户）
-  const oldBits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 10000, hash: 'SHA-256' },
-    keyMaterial, 256
-  )
-  const oldKey = Array.from(new Uint8Array(oldBits)).map(b => b.toString(16).padStart(2, '0')).join('')
-  return `${newKey},${oldKey}`
-}
-
 async function handleLogin() {
   errorMsg.value = ''
   successMsg.value = ''
   loading.value = true
 
   try {
-    // 先调登录，获取 db_key_salt
     const loginEmail = email.value.trim().toLowerCase()
-    const result = await auth.login(loginEmail, password.value)
-
-    // 如果返回了 db_key_salt（email 用户），派生 db_key 存入 store
-    if (result.db_key_salt) {
-      const dbKey = await deriveDbKey(password.value, result.db_key_salt)
-      auth.setDbKey(dbKey)
-    } else if (result.db_key_server) {
-      // OAuth 用户（不应从登录页进来，兜底处理）
-      auth.setDbKey(result.db_key_server)
-    }
+    await auth.login(loginEmail, password.value)
 
     await router.push('/kanban')
   } catch (err) {

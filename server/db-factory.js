@@ -6,8 +6,9 @@
  * - u_{userId}.db：业务数据（projects / tasks / sprints / comments）AES-256 加密
  *
  * 密钥管理：
- * - email 用户：前端 PBKDF2(password, db_key_salt) 派生 db_key，经 X-DB-Key header 传入
- * - OAuth 用户：服务端生成随机 db_key 存入 users.db_key_server
+ * - 每个用户仍然持有独立 user_db_key
+ * - user_db_key 经 MASTER_KEY/DB_MASTER_KEY 保护后存入 global.db.encrypted_user_db_key
+ * - 浏览器不再派生、存储或传输用户库密钥
  *
  * LRU 缓存最多持有 MAX_OPEN 个连接，淘汰时自动关闭。
  */
@@ -15,6 +16,7 @@ import 'dotenv/config'
 import Database from 'better-sqlite3-multiple-ciphers'
 import path from 'path'
 import fs from 'fs'
+import { decryptManagedDbKey, encryptManagedDbKey, generateDbKey } from './helpers/db-key.js'
 
 const DATA_DIR = process.env.DATA_DIR || path.join(import.meta.dirname || path.dirname(new URL(import.meta.url).pathname), 'data')
 const GLOBAL_DB_PATH = path.join(DATA_DIR, 'global.db')
@@ -26,6 +28,8 @@ const USERS_DIR = path.join(DATA_DIR, 'users')
  * 以要求已有会话重新登录后再执行升级。
  */
 export const USER_DB_SCHEMA_VERSION = '1.1.4'
+export const KEY_MODE_SERVER_MANAGED = 'server_managed'
+export const KEY_MODE_PASSWORD_DERIVED = 'password_derived'
 
 // LRU 缓存
 const MAX_OPEN = 200
@@ -85,10 +89,96 @@ export function markUserDbSchemaCurrent(userId) {
     .run(USER_DB_SCHEMA_VERSION, userId)
 }
 
+export function getManagedUserDbKey(userId) {
+  const user = getGlobalDb().prepare(`
+    SELECT encrypted_user_db_key, db_key_server, key_mode
+    FROM users
+    WHERE id = ?
+  `).get(userId)
+
+  if (!user) {
+    throw new Error('用户不存在')
+  }
+
+  if (user.encrypted_user_db_key) {
+    return decryptManagedDbKey(user.encrypted_user_db_key)
+  }
+
+  const error = new Error('用户数据库密钥尚未完成服务端托管迁移，请重新登录')
+  error.code = 'DB_KEY_MIGRATION_REQUIRED'
+  throw error
+}
+
+export function setManagedUserDbKey(userId, dbKey, { clearLegacyServerKey = true } = {}) {
+  const encrypted = encryptManagedDbKey(dbKey)
+  const now = new Date().toISOString()
+  getGlobalDb().prepare(`
+    UPDATE users
+    SET encrypted_user_db_key = ?,
+        key_mode = ?,
+        key_migrated_at = ?,
+        db_key_server = CASE WHEN ? THEN NULL ELSE db_key_server END,
+        user_db_schema_version = ?,
+        updated_at = ?
+    WHERE id = ?
+  `).run(encrypted, KEY_MODE_SERVER_MANAGED, now, clearLegacyServerKey ? 1 : 0, USER_DB_SCHEMA_VERSION, now, userId)
+  return encrypted
+}
+
+export function ensureManagedUserDbKey(userId) {
+  try {
+    return getManagedUserDbKey(userId)
+  } catch (err) {
+    if (err.code !== 'DB_KEY_MIGRATION_REQUIRED') throw err
+  }
+  const dbKey = generateDbKey()
+  setManagedUserDbKey(userId, dbKey)
+  return dbKey
+}
+
+export function adoptServerManagedDbKey(userId, dbKey) {
+  setManagedUserDbKey(userId, dbKey)
+  return dbKey
+}
+
+export function migrateUserDbToManagedKey(userId, oldDbKeys = null) {
+  const dbPath = path.join(USERS_DIR, `u_${userId}.db`)
+  fs.mkdirSync(USERS_DIR, { recursive: true })
+
+  const newDbKey = generateDbKey()
+
+  if (!fs.existsSync(dbPath)) {
+    setManagedUserDbKey(userId, newDbKey)
+    initNewUserDb(userId, newDbKey)
+    return newDbKey
+  }
+
+  let oldDb = null
+  let workingOldKey = null
+  try {
+    oldDb = getUserDb(userId, oldDbKeys)
+    workingOldKey = oldDb?._kanliteDbKey || (oldDbKeys ? String(oldDbKeys).split(',')[0] : null)
+  } finally {
+    try { oldDb?.close() } catch {}
+    evictUserCache(userId)
+  }
+
+  if (!workingOldKey) {
+    const error = new Error('无法确认旧用户数据库密钥，不能迁移到服务端托管密钥')
+    error.code = 'DB_KEY_MIGRATION_FAILED'
+    throw error
+  }
+
+  rekeyUserDb(userId, workingOldKey, newDbKey)
+  setManagedUserDbKey(userId, newDbKey)
+  upgradeUserDbAfterLogin(userId, newDbKey)
+  return newDbKey
+}
+
 /**
  * 登录已确认用户身份且提供了数据库密钥后，才允许执行用户库迁移。
  */
-export function upgradeUserDbAfterLogin(userId, dbKey) {
+export function upgradeUserDbAfterLogin(userId, dbKey = null) {
   const userDb = getUserDb(userId, dbKey)
   userDb.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?)").run(USER_DB_SCHEMA_VERSION)
   markUserDbSchemaCurrent(userId)
@@ -105,8 +195,10 @@ export function getUserDb(userId, dbKey = null) {
   const dbPath = path.join(USERS_DIR, `u_${userId}.db`)
   fs.mkdirSync(USERS_DIR, { recursive: true })
 
+  const resolvedDbKey = dbKey || getManagedUserDbKey(userId)
+
   // 支持逗号分隔的多密钥（向后兼容：前端同时派生新旧两种密钥）
-  const keys = dbKey ? dbKey.split(',') : [null]
+  const keys = resolvedDbKey ? String(resolvedDbKey).split(',') : [null]
   const firstKey = keys[0]
 
   // 明文自动迁移（仅在提供密钥且数据库是明文时，用第一个密钥迁移）
@@ -131,7 +223,7 @@ export function getUserDb(userId, dbKey = null) {
         // 加密数据库但没有提供密钥 → 尝试下一个密钥
         db.close()
         if (keys.length > 1) continue
-        throw new Error('数据库已加密，需要提供解密密钥（X-DB-Key header 缺失或为空）')
+        throw new Error('数据库已加密，但服务端托管密钥缺失或无效')
       }
       db.pragma('journal_mode = WAL')  // 密钥正确时才能成功
       db.pragma('foreign_keys = ON')
@@ -370,6 +462,9 @@ function initGlobalSchema(db) {
       db_key_salt      TEXT,
       db_key_server    TEXT,
       db_key_recovery  TEXT,
+      encrypted_user_db_key TEXT,
+      key_mode         TEXT DEFAULT 'password_derived',
+      key_migrated_at  TEXT,
       user_db_schema_version TEXT
     );
 
@@ -419,8 +514,29 @@ function initGlobalSchema(db) {
   if (!cols.includes('db_key_recovery')) {
     db.exec(`ALTER TABLE users ADD COLUMN db_key_recovery TEXT`)
   }
+  if (!cols.includes('encrypted_user_db_key')) {
+    db.exec(`ALTER TABLE users ADD COLUMN encrypted_user_db_key TEXT`)
+  }
+  if (!cols.includes('key_mode')) {
+    db.exec(`ALTER TABLE users ADD COLUMN key_mode TEXT DEFAULT 'password_derived'`)
+  }
+  if (!cols.includes('key_migrated_at')) {
+    db.exec(`ALTER TABLE users ADD COLUMN key_migrated_at TEXT`)
+  }
   if (!cols.includes('user_db_schema_version')) {
     db.exec(`ALTER TABLE users ADD COLUMN user_db_schema_version TEXT`)
+  }
+
+  const sessionClearMarker = db.prepare(
+    "SELECT value FROM _meta WHERE key = 'email_sessions_cleared_for_server_managed_keys'"
+  ).get()
+  if (!sessionClearMarker) {
+    db.exec(`
+      DELETE FROM refresh_tokens
+      WHERE user_id IN (SELECT id FROM users WHERE provider = 'email')
+    `)
+    db.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('email_sessions_cleared_for_server_managed_keys', ?)")
+      .run(new Date().toISOString())
   }
 
   const accessLogCols = db.prepare(`PRAGMA table_info(access_logs)`).all().map(c => c.name)

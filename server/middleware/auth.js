@@ -5,7 +5,7 @@
  */
 import 'dotenv/config'
 import jwt from 'jsonwebtoken'
-import { getGlobalDb, getUserDb, requiresUserDbUpgrade } from '../db-factory.js'
+import { adoptServerManagedDbKey, getGlobalDb, upgradeUserDbAfterLogin } from '../db-factory.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'kanlite-dev-secret-change-in-production-2026'
 const JWT_REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES || '30d'
@@ -67,22 +67,33 @@ export function verifyRefreshToken(token) {
     throw new Error('刷新令牌已过期，请重新登录')
   }
 
-  const user = db.prepare('SELECT id, email, display_name, avatar_url, db_key_salt, db_key_server, user_db_schema_version FROM users WHERE id = ?').get(record.user_id)
+  const user = db.prepare('SELECT id, email, display_name, avatar_url, provider, key_mode, encrypted_user_db_key, db_key_server FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
 
-  if (requiresUserDbUpgrade(user.user_db_schema_version)) {
-    const error = new Error('新版本发布，请退出后重新登录')
-    error.code = 'USER_DB_UPGRADE_LOGIN_REQUIRED'
+  if (!user.encrypted_user_db_key && user.provider === 'google' && user.db_key_server) {
+    adoptServerManagedDbKey(user.id, user.db_key_server)
+    user.encrypted_user_db_key = true
+    user.db_key_server = null
+  }
+
+  if (!user.encrypted_user_db_key) {
+    const error = new Error('新版本发布，请重新登录以完成数据安全升级')
+    error.code = 'DB_KEY_MIGRATION_REQUIRED'
     throw error
   }
 
-  const newAccessToken = signAccessToken(user)
+  const userData = {
+    id: user.id,
+    email: user.email,
+    display_name: user.display_name,
+    avatar_url: user.avatar_url,
+    provider: user.provider
+  }
+  const newAccessToken = signAccessToken(userData)
 
   return {
     access_token: newAccessToken,
-    user,
-    db_key_salt: user.db_key_salt,    // email 用户用于派生 db_key
-    db_key_server: user.db_key_server  // OAuth 用户的数据库密钥
+    user: userData
   }
 }
 
@@ -106,7 +117,6 @@ function parseExpiry(str) {
 /**
  * Express 中间件：JWT 鉴权
  * 注入 req.userId / req.userEmail / req.globalDb / req.userDb
- * 从 X-DB-Key header 获取数据库解密密钥
  */
 export function authMiddleware(req, res, next) {
   const header = req.headers.authorization
@@ -119,22 +129,17 @@ export function authMiddleware(req, res, next) {
     req.userEmail = payload.email
     req.globalDb = getGlobalDb()
 
-    const userSchema = req.globalDb.prepare('SELECT user_db_schema_version FROM users WHERE id = ?').get(payload.sub)
-    if (!userSchema || requiresUserDbUpgrade(userSchema.user_db_schema_version)) {
-      return res.status(409).json({
-        success: false,
-        message: '新版本发布，请退出后重新登录',
-        code: 'USER_DB_UPGRADE_LOGIN_REQUIRED'
-      })
-    }
-
-    // 从 X-DB-Key header 获取数据库密钥（前端 PBKDF2 派生或 OAuth db_key_server）
-    const dbKey = req.headers['x-db-key'] || null
     try {
-      req.userDb = getUserDb(payload.sub, dbKey)
+      req.userDb = upgradeUserDbAfterLogin(payload.sub)
       req.userDbKey = req.userDb?._kanliteDbKey || null
     } catch (dbErr) {
-      // 数据库已加密但密钥缺失/错误 → 401 让前端重新登录派生密钥
+      if (dbErr.code === 'DB_KEY_MIGRATION_REQUIRED') {
+        return res.status(409).json({
+          success: false,
+          message: '新版本发布，请重新登录以完成数据安全升级',
+          code: 'DB_KEY_MIGRATION_REQUIRED'
+        })
+      }
       if (dbErr.message.includes('数据库已加密') || dbErr.message.includes('无法打开数据库') || dbErr.code === 'SQLITE_NOTADB') {
         return res.status(401).json({ success: false, message: '数据库密钥失效，请重新登录', code: 'DB_KEY_MISSING' })
       }
