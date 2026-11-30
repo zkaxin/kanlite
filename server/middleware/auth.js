@@ -5,7 +5,7 @@
  */
 import 'dotenv/config'
 import jwt from 'jsonwebtoken'
-import { adoptServerManagedDbKey, getGlobalDb, upgradeUserDbAfterLogin } from '../db-factory.js'
+import { getGlobalDb, upgradeUserDbAfterLogin } from '../db-factory.js'
 
 const JWT_SECRET = process.env.JWT_SECRET || 'kanlite-dev-secret-change-in-production-2026'
 const JWT_REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES || '30d'
@@ -67,20 +67,8 @@ export function verifyRefreshToken(token) {
     throw new Error('刷新令牌已过期，请重新登录')
   }
 
-  const user = db.prepare('SELECT id, email, display_name, avatar_url, provider, key_mode, encrypted_user_db_key, db_key_server FROM users WHERE id = ?').get(record.user_id)
+  const user = db.prepare('SELECT id, email, display_name, avatar_url, provider FROM users WHERE id = ?').get(record.user_id)
   if (!user) throw new Error('用户不存在')
-
-  if (!user.encrypted_user_db_key && user.provider === 'google' && user.db_key_server) {
-    adoptServerManagedDbKey(user.id, user.db_key_server)
-    user.encrypted_user_db_key = true
-    user.db_key_server = null
-  }
-
-  if (!user.encrypted_user_db_key) {
-    const error = new Error('新版本发布，请重新登录以完成数据安全升级')
-    error.code = 'DB_KEY_MIGRATION_REQUIRED'
-    throw error
-  }
 
   const userData = {
     id: user.id,
@@ -129,22 +117,7 @@ export function authMiddleware(req, res, next) {
     req.userEmail = payload.email
     req.globalDb = getGlobalDb()
 
-    try {
-      req.userDb = upgradeUserDbAfterLogin(payload.sub)
-      req.userDbKey = req.userDb?._kanliteDbKey || null
-    } catch (dbErr) {
-      if (dbErr.code === 'DB_KEY_MIGRATION_REQUIRED') {
-        return res.status(409).json({
-          success: false,
-          message: '新版本发布，请重新登录以完成数据安全升级',
-          code: 'DB_KEY_MIGRATION_REQUIRED'
-        })
-      }
-      if (dbErr.message.includes('数据库已加密') || dbErr.message.includes('无法打开数据库') || dbErr.code === 'SQLITE_NOTADB') {
-        return res.status(401).json({ success: false, message: '数据库密钥失效，请重新登录', code: 'DB_KEY_MISSING' })
-      }
-      throw dbErr  // 其他错误继续抛出 → 500
-    }
+    req.userDb = upgradeUserDbAfterLogin(payload.sub)
     next()
   } catch (err) {
     // 区分 JWT 错误（401）和数据库/其他错误（500）
@@ -158,7 +131,7 @@ export function authMiddleware(req, res, next) {
 
 /**
  * 仅验证身份，不打开用户业务库。
- * 用于管理员等只需要 global.db 的接口，避免无意义地触碰用户加密库。
+ * 用于管理员等只需要 global.db 的接口，避免无意义地触碰用户业务库。
  */
 export function identityMiddleware(req, res, next) {
   const header = req.headers.authorization
