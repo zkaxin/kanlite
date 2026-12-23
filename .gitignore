@@ -16,6 +16,7 @@ server/data/users/
 # Environment
 .env
 .env.*
+!.env.example
 .secrets/
 
 # IDE

@@ -1,6 +1,6 @@
 # KanLite 生产环境部署文档（kanlite.xyz）
 
-本文档用于 KanLite v1.0.0 正式版上线部署，生产域名为：
+本文档用于 KanLite 生产环境部署（v1.0.0 起，v1.3.0 已更新用户库为明文存储），生产域名为：
 
 ```text
 https://kanlite.xyz
@@ -20,7 +20,7 @@ KanLite 当前采用前后端分离部署：
 
 - 前端：Vue 3 + Vite，构建后产物在 `frontend/dist`
 - 后端：Node.js + Express，默认监听 `3001`
-- 数据库：SQLite / SQLCipher，一人一库模式
+- 数据库：SQLite，一人一库模式（v1.3.0 起用户业务库为明文，`global.db` 保持明文认证库）
 - 推荐访问方式：所有用户访问 `https://kanlite.xyz`，由 Nginx 或部署平台反向代理：
   - `/` 访问前端静态文件
   - `/api/*` 转发到后端 `http://127.0.0.1:3001/api/*`
@@ -80,7 +80,7 @@ BREVO_API_KEY=你的 Brevo API Key
 MAIL_FROM=KanLite <noreply@kanlite.xyz>
 GOOGLE_CLIENT_ID=你的 Google OAuth Client ID
 GOOGLE_CLIENT_SECRET=你的 Google OAuth Client Secret
-ADMIN_EMAILS=378917043@qq.com,mydoto@gmail.com
+ADMIN_EMAILS=admin@example.com,admin2@example.com
 HTTPS=true
 PROTOCOL=https
 ```

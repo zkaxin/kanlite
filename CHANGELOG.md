@@ -482,7 +482,7 @@ GOOGLE_CLIENT_SECRET=<your-client-secret>
 ### 修复
 
 - **刷新页面跳转登录**：`NODE_ENV=production` 时 cookie 设 `secure=true`，本地 http 环境浏览器拒绝写入，导致 refresh_token 丢失，页面刷新后无法恢复会话
-- **数据归属**：5 个历史 `_legacy` 项目归属给 `378917043@qq.com` 用户
+- **数据归属**：5 个历史 `_legacy` 项目归属给历史账号
 
 ---
 
